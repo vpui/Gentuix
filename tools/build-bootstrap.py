@@ -45,11 +45,13 @@ def verify_layout(archive, prefix, version, flavor):
                         digests[path] = hashlib.file_digest(payload, "sha256").hexdigest()
         required = ["gentoo-installer", "VERSION", "bin/installer-wizard"]
         if flavor == "minimal-x86_64":
-            required += [
-                "data/bootstrap/compact/gentoo",
-                "data/bootstrap/compact/gentoo.igz",
-                "data/bootstrap/compact/SHA256SUMS",
-            ]
+            compact = "data/bootstrap/compact/"
+            if PurePosixPath(prefix, compact + "runtime.json") in digests:
+                required += [compact + "runtime.json", "tools/minimal-runtime/assemble.py"]
+                if any(PurePosixPath(prefix, compact + name) in digests for name in ("gentoo", "gentoo.igz")):
+                    raise ValueError(f"{archive.name}: unexpected redistributed Gentoo binaries in recipe package")
+            else:
+                required += [compact + name for name in ("gentoo", "gentoo.igz", "SHA256SUMS")]
         if manifest_lines is None or not all(PurePosixPath(prefix, name) in digests for name in required):
             raise ValueError(f"{archive.name}: incomplete package")
         for line in manifest_lines:

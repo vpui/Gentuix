@@ -44,8 +44,18 @@ case "$kind" in
         if [ "$kind" = binary-minimal ]; then
             runtime=$3
             mkdir "$base/data/bootstrap/compact"
-            install -m 644 -- "$runtime/gentoo" "$runtime/gentoo.igz" "$runtime/SHA256SUMS" "$base/data/bootstrap/compact/"
-            (cd "$base/data/bootstrap/compact" && sha256sum --strict -c SHA256SUMS)
+            if [ -f "$runtime/runtime.json" ]; then
+                mkdir "$base/tools/minimal-runtime" "$base/data/bootstrap/fonts"
+                install -m 644 -- "$runtime/runtime.json" "$base/data/bootstrap/compact/"
+                install -m 644 -- tools/minimal-runtime/assemble.py tools/minimal-runtime/fonts.conf \
+                    tools/minimal-runtime/pre-pivot.sh tools/minimal-runtime/start-gui.sh \
+                    tools/minimal-runtime/start-local tools/minimal-runtime/xorg.conf "$base/tools/minimal-runtime/"
+                install -m 644 -- assets/LiberationSans-Regular.ttf assets/LiberationSans-Bold.ttf \
+                    "$base/data/bootstrap/fonts/"
+            else
+                install -m 644 -- "$runtime/gentoo" "$runtime/gentoo.igz" "$runtime/SHA256SUMS" "$base/data/bootstrap/compact/"
+                (cd "$base/data/bootstrap/compact" && sha256sum --strict -c SHA256SUMS)
+            fi
         fi
         ;;
     source)

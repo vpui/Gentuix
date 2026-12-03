@@ -43,33 +43,39 @@ available=$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo)
     die 'Przed zmianą jądra wymagane jest co najmniej 1536 MiB dostępnej pamięci.'
 
 input=$tools_dir/../data/bootstrap/compact
-for name in gentoo gentoo.igz SHA256SUMS; do
-    [[ -f $input/$name && ! -L $input/$name ]] ||
-        die 'Brakuje małego runtime. Rozpakuj i zweryfikuj wariant pakietu minimal-x86_64.'
-done
-[[ $(stat -c %s -- "$input/gentoo") -le 33554432 &&
-    $(stat -c %s -- "$input/gentoo.igz") -le 268435456 &&
-    $(stat -c %s -- "$input/SHA256SUMS") -le 160 ]] ||
-    die 'Rozmiar danych startowych przekracza dozwolony limit.'
-staged=$(mktemp -d /run/gentoo-compact.XXXXXXXX)
+recipe=$input/runtime.json
+kernel_pin='35a94a8810b8e297a3dbf3573e67e4b4ce3b977a6d988384c68c43f09a7a6480'
+staged=$(mktemp -d /tmp/gentoo-compact.XXXXXXXX)
 trap 'rm -rf -- "$staged"' EXIT
 trap 'exit 1' HUP INT TERM
-for name in gentoo gentoo.igz SHA256SUMS; do
-    # Bound reads even if the source is on removable media and changes after stat.
-    case "$name" in
-        gentoo) limit=33554432 ;;
-        gentoo.igz) limit=268435456 ;;
-        SHA256SUMS) limit=160 ;;
-    esac
-    head -c "$((limit + 1))" -- "$input/$name" > "$staged/$name"
-    [[ $(stat -c %s -- "$staged/$name") -le $limit ]] ||
-        die 'Rozmiar pliku zmienił się podczas przygotowania.'
-done
+if [[ -f $recipe && ! -L $recipe ]]; then
+    for tool in python3 localedef depmod; do
+        command -v "$tool" >/dev/null || die "Brakuje narzędzia $tool w oficjalnym Minimal."
+    done
+    python3 -I "$tools_dir/minimal-runtime/assemble.py" "$recipe" "$tools_dir/.." "$staged" ||
+        die 'Nie udało się przygotować zweryfikowanego runtime z plików Gentoo.'
+    # The assembler matches the whole kernel to the authenticated recipe before staging it.
+    kernel_pin=
+else
+    for name in gentoo gentoo.igz SHA256SUMS; do
+        [[ -f $input/$name && ! -L $input/$name ]] ||
+            die 'Brakuje małego runtime. Rozpakuj i zweryfikuj wariant pakietu minimal-x86_64.'
+        # Bound reads even if the source is on removable media and changes after stat.
+        case "$name" in
+            gentoo) limit=33554432 ;;
+            gentoo.igz) limit=268435456 ;;
+            SHA256SUMS) limit=160 ;;
+        esac
+        head -c "$((limit + 1))" -- "$input/$name" > "$staged/$name"
+        [[ $(stat -c %s -- "$staged/$name") -le $limit ]] ||
+            die 'Rozmiar danych startowych przekracza dozwolony limit.'
+    done
+fi
 (
     cd -- "$staged"
-    awk -v kernel='35a94a8810b8e297a3dbf3573e67e4b4ce3b977a6d988384c68c43f09a7a6480' '
+    awk -v kernel="$kernel_pin" '
         NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ { exit 1 }
-        NR == 1 && ($1 != kernel || $2 != "gentoo") { exit 1 }
+        NR == 1 && ((kernel != "" && $1 != kernel) || $2 != "gentoo") { exit 1 }
         NR == 2 && $2 != "gentoo.igz" { exit 1 }
         END { if (NR != 2) exit 1 }
     ' SHA256SUMS &&

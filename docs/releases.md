@@ -6,11 +6,11 @@ The official source and release channel is [vpui/Gentuix](https://github.com/vpu
 
 Maintain the release signing key outside CI. Commit only the reviewed production public key at `data/bootstrap/gentuix-release.gpg` and its full uppercase primary fingerprint at `data/bootstrap/gentuix-release.fingerprint`. Share the fingerprint through an established project channel. The local laboratory keys are reserved for QA and cannot be selected by the staging script.
 
-Start from a fresh checkout of the intended release commit with green CI. Build the compact runtime from its pinned Gentoo inputs and collect the corresponding licenses and sources for redistributed components. Prepare notes with the tested image versions, hardware assumptions, known limits and any upgrades users need to perform. [Compact build](minimal-compact.md) · [Third-party materials](../THIRD_PARTY.md)
+Start from a fresh checkout of the intended release commit with green CI. Generate the runtime recipe from a locally verified, signed Gentoo source image and qualify fetching its ranges while the official mirrors carry that image. Prepare notes with the tested image versions, hardware assumptions, known limits and any upgrades users need to perform. [Compact build](minimal-compact.md) · [Third-party materials](../THIRD_PARTY.md)
 
 ```sh
 make -j2 check check-reference check-ui
-sh tools/stage-github-release.sh dist/github-release "$RELEASE_NOTES" build/minimal-runtime
+sh tools/stage-github-release.sh dist/github-release "$RELEASE_NOTES" build/minimal-recipe
 ```
 
 The staging script builds from an export of the exact Git commit and uses the versioned download URL for this repository. It creates the binary bundles, the corresponding Gentuix source archive, the bootstrap and its command, its signed manifest, the commit identifier, the release notes and signed SHA-256 sums covering the staged assets. It verifies those sums and their signature before moving them to the output directory.

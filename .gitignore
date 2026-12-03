@@ -42,6 +42,7 @@ secrets/
 !/data/bootstrap/gentoo-weekly.gpg
 !/data/bootstrap/gentuix-release.gpg
 !/data/bootstrap/livegui.iso.asc
+!/data/bootstrap/livegui-20261129.iso.asc
 *.log
 *.tmp
 *.swp

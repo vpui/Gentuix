@@ -6,25 +6,39 @@ export LC_ALL=C
 unset LD_LIBRARY_PATH LD_PRELOAD LD_AUDIT
 umask 022
 
-[[ $# -eq 3 && $EUID -eq 0 ]] || {
-    echo "Usage (root): $0 VERIFIED_ISO_FILES VERIFIED_SQUASHFS_TREE OUTPUT_DIRECTORY" >&2
+[[ ( $# -eq 3 || $# -eq 4 ) && $EUID -eq 0 ]] || {
+    echo "Usage (root): $0 VERIFIED_ISO_FILES VERIFIED_SQUASHFS_TREE OUTPUT_DIRECTORY [VERIFIED_ISO_FOR_RECIPE]" >&2
     exit 2
 }
 project=$(cd -- "$(dirname -- "$0")/.." && pwd)
 files=$(realpath -e -- "$1")
 source=$(realpath -e -- "$2")
 output=$(realpath -m -- "$3")
-version=7.2.5-gentoo-dist
-compiler_lib=$source/usr/lib/gcc/x86_64-pc-linux-gnu/15
-cpio=("$source/lib64/ld-linux-x86-64.so.2" --library-path "$source/lib64" "$source/usr/bin/gcpio")
+recipe_iso=
+if [[ $# -eq 4 ]]; then
+    recipe_iso=$(realpath -e -- "$4")
+    modules_dirs=("$source/usr/lib/modules/"*)
+    [[ ${#modules_dirs[@]} -eq 1 && -d ${modules_dirs[0]} ]]
+    version=${modules_dirs[0]##*/}
+    compiler_lib=$(find "$source/usr/lib/gcc/x86_64-pc-linux-gnu" -mindepth 2 -maxdepth 2 -name libgcc_s.so.1 -printf '%h\n' | sort -V | tail -n 1)
+    [[ -d $compiler_lib ]]
+    (
+        cd -- "$files"
+        python3 -c 'import json; d = json.load(open("source.json")); print(*(d["files"][n]["sha256"] + "  " + n for n in ("gentoo", "gentoo.igz")), sep="\n")' |
+            sha256sum --strict -c
+    )
+else
+    version=7.2.5-gentoo-dist
+    compiler_lib=$source/usr/lib/gcc/x86_64-pc-linux-gnu/15
+    (
+        cd -- "$files"
+        printf '%s\n' \
+            '35a94a8810b8e297a3dbf3573e67e4b4ce3b977a6d988384c68c43f09a7a6480  gentoo' \
+            'f8b518dc46c95c9e723c350cf35da9046e933f4c9a3d28866cf7472dde1d7597  gentoo.igz' |
+            sha256sum --strict -c
+    )
+fi
 [[ -d $source/usr/lib/modules/$version && -x $project/build/installer-wizard ]]
-(
-    cd -- "$files"
-    printf '%s\n' \
-        '35a94a8810b8e297a3dbf3573e67e4b4ce3b977a6d988384c68c43f09a7a6480  gentoo' \
-        'f8b518dc46c95c9e723c350cf35da9046e933f4c9a3d28866cf7472dde1d7597  gentoo.igz' |
-        sha256sum --strict -c
-)
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -98,8 +112,6 @@ for path in /usr/share/X11/xkb /usr/share/xkeyboard-config-2 /usr/share/X11/loca
 done
 [[ -d $root/usr/share/X11/xkb || -d $root/usr/share/xkeyboard-config-2 ]]
 [[ -d $root/usr/share/libinput ]]
-mkdir -p "$root/usr/lib/locale"
-localedef --no-archive -i C -f UTF-8 "$root/usr/lib/locale/C.utf8"
 copy_from_gentoo /etc/ssl/certs/ca-certificates.crt
 install -Dm 644 -- "$profile/fonts.conf" "$root/etc/fonts/fonts.conf"
 install -Dm 644 -- "$profile/xorg.conf" "$root/etc/X11/installer.conf"
@@ -130,14 +142,25 @@ done
 for path in modules.builtin modules.builtin.modinfo modules.order; do
     install -m 644 -- "$source/usr/lib/modules/$version/$path" "$modules/"
 done
+install -Dm 755 -- "$profile/start-gui.sh" "$stage/gui/start-gui.sh"
+install -Dm 755 -- "$profile/start-local" "$stage/start-local"
+install -Dm 644 -- "$profile/pre-pivot.sh" "$work/cpio/usr/lib/dracut/hooks/pre-pivot/75-gentoo-compact.sh"
+
+if [[ -n $recipe_iso ]]; then
+    mkdir -p "$root/usr/share/i18n"
+    cp -a -- "$source/usr/share/i18n/locales" "$root/usr/share/i18n/"
+    copy_from_gentoo /usr/share/i18n/charmaps/UTF-8.gz
+    python3 "$profile/make-recipe.py" "$recipe_iso" "$files" "$work/cpio" "$output" "$version" "${compiler_lib#"$source"}"
+    exit 0
+fi
+
+mkdir -p "$root/usr/lib/locale"
+localedef --no-archive -i C -f UTF-8 "$root/usr/lib/locale/C.utf8"
 mkdir -p "$work/depmod/usr/lib"
 ln -s usr/lib "$work/depmod/lib"
 ln -s "$stage/modules" "$work/depmod/usr/lib/modules"
 depmod -b "$work/depmod" "$version"
-
-install -Dm 755 -- "$profile/start-gui.sh" "$stage/gui/start-gui.sh"
-install -Dm 755 -- "$profile/start-local" "$stage/start-local"
-install -Dm 644 -- "$profile/pre-pivot.sh" "$work/cpio/usr/lib/dracut/hooks/pre-pivot/75-gentoo-compact.sh"
+cpio=("$source/lib64/ld-linux-x86-64.so.2" --library-path "$source/lib64" "$source/usr/bin/gcpio")
 
 mkdir -p -- "$output"
 temporary=$(mktemp -d "$output/.compact.XXXXXXXX")

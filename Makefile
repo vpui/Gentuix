@@ -78,6 +78,7 @@ check-ui: build/wizard-ui-test
 check-reference:
 	python3 tests/reference-worker-test.py
 	python3 tests/hyprland-session-test.py
+	python3 tests/minimal-runtime-test.py
 
 check-locales:
 	python3 tools/check-locales.py data/locales

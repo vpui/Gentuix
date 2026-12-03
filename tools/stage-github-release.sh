@@ -49,9 +49,9 @@ if [ "${3:-}" = --livegui-only ]; then
     set -- --livegui-only
     make -C "$checkout" bundle source-bundle
 else
-    runtime=$(realpath -e -- "${3:-$project/build/minimal-runtime}") ||
-        fail 'The verified compact runtime directory is missing.'
-    [ -d "$runtime" ] || fail 'Expected a compact runtime directory.'
+    runtime=$(realpath -e -- "${3:-$project/build/minimal-recipe}") ||
+        fail 'The verified Gentoo Minimal recipe directory is missing.'
+    [ -f "$runtime/runtime.json" ] || fail 'Public Minimal packages require a verified Gentoo ISO range recipe.'
     set --
     make -C "$checkout" bundle minimal-bundle source-bundle MINIMAL_RUNTIME="$runtime"
 fi

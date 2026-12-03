@@ -1,12 +1,16 @@
 # Małe środowisko graficzne z oficjalnego Gentoo Minimal
 
-Pakiet `gentoo-installer-0.3.2-dev.1-minimal-x86_64.tar.gz` zawiera jądro Gentoo z DRM, dopisek do initramfs, Xorg, potrzebne biblioteki i ten sam kreator GTK co zwykły pakiet. Po zmianie jądra dracut ponownie montuje oryginalne ISO Minimal i jego nakładkę w pamięci. Usługa OpenRC uruchamia kreator automatycznie. Pełny obraz LiveGUI jest źródłem składników podczas budowy paczki. [Mechanizm hooków dracut](https://dracut-ng.github.io/dracut/man/dracut.modules.7.html#_boot_process_stages)
+Publiczny pakiet `minimal-x86_64` zawiera ten sam kreator GTK co pakiet LiveGUI, fonty i recepturę pobrania składników Gentoo. Bootstrap weryfikuje podpis i sumę paczki przed uruchomieniem receptury. Receptura wskazuje dokładny obraz LiveGUI i sumy SHA-256 zakresów, które tworzą jądro, initramfs, Xorg i jego zależności. Gość pobiera wyłącznie wymagane zakresy i weryfikuje je przed złożeniem środowiska w pamięci.
+
+Po zmianie jądra dracut ponownie montuje oryginalne ISO Minimal i jego nakładkę w pamięci. Usługa OpenRC uruchamia kreator automatycznie. [Mechanizm hooków dracut](https://dracut-ng.github.io/dracut/man/dracut.modules.7.html#_boot_process_stages)
 
 ## Uruchomienie w VirtualBox
 
-Przygotuj bezdyskową VM amd64 z UEFI, VMSVGA bez 3D, tabletem USB, dwiema jednostkami vCPU i 3072 MiB RAM. Ścieżka przyjmuje oficjalne Minimal `20261101T164556Z` z jądrem `6.18.57` oraz `20261129T170102Z` z jądrem `6.18.65`. Wymaga zastanego stanu Secure Boot 0. Ustaw NAT i uruchom ISO Minimal. [Minimal 20261101](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261101T164556Z/) · [Minimal 20261129](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261129T170102Z/)
+Przygotuj bezdyskową VM amd64 z UEFI, VMSVGA bez 3D, tabletem USB, 3072 MiB RAM i NAT. Ścieżka przyjmuje oficjalne Minimal `20261101T164556Z` z jądrem `6.18.57` oraz `20261129T170102Z` z jądrem `6.18.65`. Dla obrazu `20261129` użyj jednego vCPU. Wymagany jest zastany stan Secure Boot 0. [Minimal 20261101](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261101T164556Z/) · [Minimal 20261129](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261129T170102Z/)
 
-Przenieś zweryfikowaną paczkę na nośniku danych albo z zaufanego serwera. W VM do przekazania plików można użyć małej płyty `INSTALLER` wygenerowanej przez `tools/make-test-disc.py`. Zaufany klucz i jego odcisk powinny być dostępne niezależnie od płyty. Sprawdź podpis i rozpakuj pakiet do prywatnego katalogu administratora zgodnie z [instrukcją](../README.pl.md). W katalogu zweryfikowanej paczki jako root wpisz jedno polecenie.
+Na lokalnej konsoli administratora użyj zweryfikowanego [bootstrapu wydania](bootstrap.md). Publiczna ścieżka wymaga dostępu do GitHuba i do przynajmniej jednego lustra Gentoo z przypiętym obrazem. Pozostaw w napędzie tylko oficjalne Minimal. Bootstrap pokazuje rozmiar danych Gentoo przed pobraniem i odmawia uruchomienia przy niezgodnym obrazie lub uszkodzonym zakresie.
+
+Można też pobrać i zweryfikować paczkę wcześniej. Z jej katalogu uruchom:
 
 ```sh
 ./gentoo-installer --minimal-gui
@@ -16,7 +20,24 @@ Polecenie kończy bieżącą sesję Minimal i przełącza jądro. Tryb `./gentoo
 
 Historyczną próbę z pełnym LiveGUI można uruchomić przez `--minimal-gui-optical`. [Poprzednia procedura](minimal.md)
 
-## Budowa lokalna
+## Budowa receptury do publikacji
+
+Pełne ISO LiveGUI jest wejściem na komputerze wydawcy. Zweryfikowany obraz i jego podpis są dostępne w archiwum Gentoo z konkretnej daty. PyCdlib 1.22.0 i PySquashfsImage 0.9.0 są zależnościami narzędzi wydawcy.
+
+```sh
+make bundle
+python3 tools/extract-minimal-source.py "$LIVEGUI_ISO" "$WORK/iso" --signature "$LIVEGUI_SIGNATURE"
+unsquashfs -processors 2 -no-xattrs -d "$WORK/source" "$WORK/iso/image.squashfs" \
+    bin lib lib64 usr/bin usr/lib/modules usr/lib/gcc 'usr/lib64/*.so*' usr/lib64/xorg/modules \
+    usr/share/X11 usr/share/xkeyboard-config-2 usr/share/libinput usr/share/mime \
+    usr/share/i18n/locales usr/share/i18n/charmaps/UTF-8.gz etc/ssl/certs/ca-certificates.crt
+bash tools/build-minimal-runtime.sh "$WORK/iso" "$WORK/source" build/minimal-recipe "$LIVEGUI_ISO"
+make minimal-bundle source-bundle MINIMAL_RUNTIME=build/minimal-recipe
+```
+
+Ekstrakcję i indeksowanie wykonaj na systemie plików Linuksa z konta administratora, żeby zachować identyfikatory i tryby plików. `--signature` wskazuje oryginalny podpis Gentoo dla wybranego ISO. Receptura przyjmuje drzewo z jednym jądrem. Ustaw `WORK` na prywatny katalog roboczy. [Źródło i podpis LiveGUI 20261129](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261129T170102Z/)
+
+## Pełny pakiet do kwalifikacji lokalnej
 
 Potrzebne są standardowe zależności budowania kreatora dla amd64, Python z PyCdlib, GnuPG, `unsquashfs`, pax-utils, kmod i glibc z `localedef`. Budowa runtime używa narzędzia GNU cpio z przypiętego obrazu, bibliotek glibc 2.43 i katalogu `C.UTF-8` dla tej wersji.
 

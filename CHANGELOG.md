@@ -5,6 +5,11 @@
 - Adopted the Gentuix name and the official `vpui/Gentuix` repository for source, documentation and distribution.
 - Added GitHub Actions for Linux tests and reproducible packages, and staging for signed GitHub Releases.
 
+## 0.3.2-dev.2
+
+- The Minimal package describes a compact graphics runtime with a signed recipe. The bootstrap assembles it from verified Gentoo ISO ranges over HTTPS and uses the existing Minimal medium.
+- The Minimal recipe and LiveGUI packages contain the same Gentuix wizard. Release staging checks for the recipe before publishing a Minimal bundle.
+
 ## 0.3.2-dev.1
 
 - The same GTK wizard runs on LiveGUI and through the compact runtime on selected official Minimal images in VirtualBox.

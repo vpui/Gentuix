@@ -3,7 +3,7 @@
 """Assemble the signed Gentuix recipe using byte ranges from Gentoo mirrors."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import gzip
 import hashlib
 import http.client
@@ -100,7 +100,15 @@ def cache_ranges(recipe, directory, local_iso):
         (directory / str(index)).write_bytes(fetch_range(recipe, span, local_iso))
 
     with ThreadPoolExecutor(max_workers=8) as executor:
-        list(executor.map(store, enumerate(spans)))
+        downloads = [executor.submit(store, entry) for entry in enumerate(spans)]
+        try:
+            for count, future in enumerate(as_completed(downloads), 1):
+                future.result()
+                if count % 32 == 0 and count < len(spans):
+                    print(f"Verified {count}/{len(spans)} Gentoo ranges.", flush=True)
+        finally:
+            for future in downloads:
+                future.cancel()
 
 
 def write_parts(material, recipe, directory, target, limit):

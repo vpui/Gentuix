@@ -147,14 +147,16 @@ now=$(date +%s)
 (( now <= deadline )) || fail 'The signed release manifest has expired. Check the date and fetch an updated bootstrap.'
 
 archive=gentoo-installer-$version-$flavor.tar.gz
-entry=$(awk -v chosen="$flavor" -v expected="$archive" '
+entry=$(awk -v chosen="$flavor" -v prefix="gentoo-installer-$version-" '
     NR <= 3 { next }
     NF != 6 || $1 != "bundle" || $2 !~ /^(linux|minimal)-x86_64$/ ||
+    $3 != prefix $2 ".tar.gz" || ++seen[$2] != 1 ||
     $4 !~ /^[1-9][0-9]*$/ || $5 !~ /^[1-9][0-9]*$/ ||
     length($4) > 9 || length($5) > 10 || length($6) != 64 || $6 !~ /^[0-9a-f]+$/ {bad=1}
-    $2 == chosen { count++; if ($3 != expected) bad=1; entry=$4 " " $5 " " $6 }
-    END { if (bad || count != 1 || NR != 5) exit 1; print entry }
+    $2 == chosen { entry=$4 " " $5 " " $6 }
+    END { if (bad || seen["linux-x86_64"] != 1 || NR < 4 || NR > 5) exit 1; print entry }
 ' "$manifest") || fail 'Invalid or missing package entry for this environment.'
+[[ -n $entry ]] || fail 'This signed release does not provide a package for Gentoo Minimal. Use the official LiveGUI image.'
 read -r size expanded digest <<< "$entry"
 (( size <= 536870912 && expanded <= 1073741824 && expanded >= size )) ||
     fail 'The published package exceeds the supported size limits.'

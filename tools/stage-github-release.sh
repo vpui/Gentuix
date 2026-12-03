@@ -7,7 +7,7 @@ umask 022
 fail() { printf 'Gentuix release: %s\n' "$*" >&2; exit 1; }
 
 [ "$#" -ge 2 ] && [ "$#" -le 3 ] ||
-    fail "Usage: $0 OUTPUT_DIRECTORY RELEASE_NOTES [MINIMAL_RUNTIME]"
+    fail "Usage: $0 OUTPUT_DIRECTORY RELEASE_NOTES [MINIMAL_RUNTIME | --livegui-only]"
 output=$(realpath -m -- "$1")
 notes=$(realpath -e -- "$2") || fail 'Release notes are missing.'
 [ -f "$notes" ] || fail 'Release notes must be a regular file.'
@@ -41,21 +41,26 @@ trap 'rm -rf -- "$temporary"' EXIT
 trap 'exit 1' HUP INT TERM
 stage=$temporary/assets
 checkout=$temporary/checkout
-runtime=$(realpath -e -- "${3:-$project/build/minimal-runtime}") ||
-    fail 'The verified compact runtime directory is missing.'
-[ -d "$runtime" ] || fail 'Expected a compact runtime directory.'
-
 mkdir -- "$checkout"
 git archive --format=tar --output="$temporary/checkout.tar" "$revision"
 tar -xf "$temporary/checkout.tar" -C "$checkout"
-make -C "$checkout" bundle minimal-bundle source-bundle MINIMAL_RUNTIME="$runtime"
+if [ "${3:-}" = --livegui-only ]; then
+    set -- --livegui-only
+    make -C "$checkout" bundle source-bundle
+else
+    runtime=$(realpath -e -- "${3:-$project/build/minimal-runtime}") ||
+        fail 'The verified compact runtime directory is missing.'
+    [ -d "$runtime" ] || fail 'Expected a compact runtime directory.'
+    set --
+    make -C "$checkout" bundle minimal-bundle source-bundle MINIMAL_RUNTIME="$runtime"
+fi
 archives=$checkout/dist
 source_archive=gentoo-installer-$version-source.tar.gz
 (cd "$archives" && sha256sum --strict -c "$source_archive.sha256") ||
     fail 'The corresponding source archive failed verification.'
 python3 tools/build-bootstrap.py \
     --release-url "https://github.com/vpui/Gentuix/releases/download/v$version" \
-    --archives "$archives" --fingerprint "$fingerprint" --output "$stage"
+    --archives "$archives" --fingerprint "$fingerprint" --output "$stage" "$@"
 install -m 644 "$archives/$source_archive" "$stage/"
 install -m 644 "$notes" "$stage/RELEASE-NOTES.md"
 install -m 644 "$keyring" "$stage/gentuix-release.gpg"

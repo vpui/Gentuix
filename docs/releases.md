@@ -13,7 +13,9 @@ make -j2 check check-reference check-ui
 sh tools/stage-github-release.sh dist/github-release "$RELEASE_NOTES" build/minimal-runtime
 ```
 
-The staging script builds from an export of the exact Git commit and uses the versioned download URL for this repository. It creates the two binaries, the corresponding Gentuix source archive, the bootstrap and its command, its signed manifest, the commit identifier, the release notes and signed SHA-256 sums covering the staged assets. It verifies those sums and their signature before moving them to the output directory.
+The staging script builds from an export of the exact Git commit and uses the versioned download URL for this repository. It creates the binary bundles, the corresponding Gentuix source archive, the bootstrap and its command, its signed manifest, the commit identifier, the release notes and signed SHA-256 sums covering the staged assets. It verifies those sums and their signature before moving them to the output directory.
+
+If the compact runtime is still awaiting redistribution review, pass `--livegui-only` as the third argument to stage a LiveGUI development preview. State the scope in the release notes. The signed manifest then lists the LiveGUI package, and the bootstrap reports that this version has no Minimal package.
 
 ## Publication and download qualification
 
@@ -26,6 +28,6 @@ gh release create "$tag" dist/github-release/* \
     --title "Gentuix $tag" --notes-file dist/github-release/RELEASE-NOTES.md
 ```
 
-Review the draft before publishing. In clean amd64 guests, boot the official Minimal and LiveGUI images and execute the generated command from `command.txt` against the published assets. Check that the release and publisher identity match, Minimal opens the wizard through the compact runtime and LiveGUI uses the existing desktop. Verify a local cached launch and refusal of a changed signed manifest. Record the tag, hashes, ISO versions and results. Add the public command to the README once the downloads and starts pass. [GitHub CLI release options](https://cli.github.com/manual/gh_release_create)
+Review the draft before publishing. In clean amd64 guests, boot the official Minimal and LiveGUI images and execute the generated command from `command.txt` against the published assets. Check that the release and publisher identity match, Minimal opens the wizard through the compact runtime and LiveGUI uses the existing desktop. For a LiveGUI preview also confirm the explicit refusal on Minimal. Verify a local cached launch and refusal of a changed signed manifest. Record the tag, hashes, ISO versions and results. Add the public command to the README once the downloads and starts pass on both official images. [GitHub CLI release options](https://cli.github.com/manual/gh_release_create)
 
 Qualify installation separately by starting from an empty dedicated VM disk, confirming the plan in GTK, detaching the ISO and logging in from the installed disk. The optional offline ISO needs its own disconnected installation test for each declared profile. Compatibility and stability claims apply to the tested configurations.

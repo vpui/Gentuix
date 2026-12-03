@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build a versioned HTTPS release from the two Gentoo Installer bundles."""
+"""Build a versioned HTTPS release from the selected Gentoo Installer bundles."""
 
 import argparse
 import base64
@@ -108,7 +108,8 @@ def build(args):
     with tempfile.TemporaryDirectory(prefix=".bootstrap-", dir=output.parent) as temp:
         staged = Path(temp) / "release"
         staged.mkdir()
-        entries = [stage_bundle(args.archives, staged, version, flavor) for flavor in FLAVORS]
+        flavors = FLAVORS[:1] if args.livegui_only else FLAVORS
+        entries = [stage_bundle(args.archives, staged, version, flavor) for flavor in flavors]
         deadline = int(time.time()) + args.valid_days * 86400
         manifest = staged / "release.manifest"
         manifest.write_text(
@@ -151,6 +152,7 @@ def main():
     parser.add_argument("--fingerprint", required=True)
     parser.add_argument("--valid-days", type=int, default=30)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--livegui-only", action="store_true", help="stage only the LiveGUI package")
     args = parser.parse_args()
     try:
         build(args)

@@ -15,18 +15,18 @@ notes=$(realpath -e -- "$2") || fail 'Release notes are missing.'
 
 project=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$project"
-keyring=$project/data/bootstrap/gentuix-release.gpg
+keyring_file=data/bootstrap/gentuix-release.gpg
 fingerprint_file=data/bootstrap/gentuix-release.fingerprint
-[ -f "$keyring" ] && [ -f "$fingerprint_file" ] ||
+[ -f "$keyring_file" ] && [ -f "$fingerprint_file" ] ||
     fail 'The repository needs its reviewed production public key and primary fingerprint.'
-git ls-files --error-unmatch "$keyring" "$fingerprint_file" >/dev/null 2>&1 ||
+git ls-files --error-unmatch "$keyring_file" "$fingerprint_file" >/dev/null 2>&1 ||
     fail 'Commit the reviewed production trust anchor before staging a release.'
 git diff --quiet && git diff --cached --quiet ||
     fail 'Use an unmodified checkout of the intended release commit.'
 revision=$(git rev-parse --verify HEAD)
-version=$(cat VERSION)
+version=$(git show "$revision:VERSION")
 case "$version" in ''|*[!0-9A-Za-z.+-]*) fail 'Invalid VERSION.';; esac
-fingerprint=$(cat "$fingerprint_file")
+fingerprint=$(git show "$revision:$fingerprint_file")
 case "$fingerprint" in ''|*[!0-9A-F]*) fail 'Expected an uppercase OpenPGP fingerprint.';; esac
 [ "${#fingerprint}" -eq 40 ] || fail 'Expected the full production primary fingerprint.'
 case "$fingerprint" in
@@ -44,6 +44,7 @@ checkout=$temporary/checkout
 mkdir -- "$checkout"
 git archive --format=tar --output="$temporary/checkout.tar" "$revision"
 tar -xf "$temporary/checkout.tar" -C "$checkout"
+keyring=$checkout/$keyring_file
 if [ "${3:-}" = --livegui-only ]; then
     set -- --livegui-only
     make -C "$checkout" bundle source-bundle
@@ -58,7 +59,7 @@ archives=$checkout/dist
 source_archive=gentoo-installer-$version-source.tar.gz
 (cd "$archives" && sha256sum --strict -c "$source_archive.sha256") ||
     fail 'The corresponding source archive failed verification.'
-python3 tools/build-bootstrap.py \
+python3 "$checkout/tools/build-bootstrap.py" \
     --release-url "https://github.com/vpui/Gentuix/releases/download/v$version" \
     --archives "$archives" --fingerprint "$fingerprint" --output "$stage" "$@"
 install -m 644 "$archives/$source_archive" "$stage/"

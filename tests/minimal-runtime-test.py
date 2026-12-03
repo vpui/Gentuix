@@ -5,8 +5,10 @@ import gzip
 from io import BytesIO
 import lzma
 from pathlib import Path
+import runpy
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +37,23 @@ class MinimalRuntimeTests(unittest.TestCase):
             iso.write_bytes(b"outsideprefixreplaced suffix")
             with self.assertRaisesRegex(ValueError, "failed verification"):
                 assemble.fetch_range({}, span, iso)
+
+    def test_extracts_the_full_iso_file_when_rock_ridge_returns_the_last_extent(self):
+        script = Path(__file__).resolve().parents[1] / "tools/extract-minimal-source.py"
+        extractor = runpy.run_path(str(script))
+        identifier = lambda: b"IMAGE.SQUASHFS;1"
+        trailing = SimpleNamespace(extent_location=lambda: 2, data_length=3, file_flags=0,
+                                   data_continuation=None, file_identifier=identifier)
+        first = SimpleNamespace(extent_location=lambda: 1, data_length=4, file_flags=0x80,
+                                data_continuation=trailing, file_identifier=identifier)
+        image = SimpleNamespace(get_record=lambda **kwargs: trailing,
+                                list_children=lambda **kwargs: [first, trailing])
+        spans = extractor["iso_extents"](image, "/image.squashfs", 8192)
+        self.assertEqual(spans, [(2048, 4), (4096, 3)])
+        copied = BytesIO()
+        source = BytesIO(bytes(2048) + b"both" + bytes(2044) + b"end")
+        extractor["copy_extents"](source, copied, spans)
+        self.assertEqual(copied.getvalue(), b"bothend")
 
     def test_reconstructs_a_fragment_and_checks_the_file_digest(self):
         with tempfile.TemporaryDirectory() as work:

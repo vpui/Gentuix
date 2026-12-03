@@ -7,12 +7,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import tempfile
-
-import pycdlib
-
 
 PRIMARY = "13EBBDBEDE7A12775DFDB1BABB572E0E2D182910"
 SIGNER = "534E4209AB49EEE1C19D96162C44695DB9F6043D"
@@ -24,15 +22,41 @@ FILES = {
 }
 
 
-def iso_extents(record):
-    spans = []
-    while record is not None:
-        spans.append([record.extent_location() * 2048, record.get_data_length()])
-        record = record.data_continuation
-    return spans
+def iso_extents(source, path, image_size):
+    identifier = source.get_record(rr_path=path).file_identifier()
+    parent = posixpath.dirname(path)
+    records = {}
+    for child in source.list_children(rr_path=parent):
+        if child.file_identifier() != identifier:
+            continue
+        while child is not None:
+            start = child.extent_location() * 2048
+            size = child.data_length
+            if not 0 <= start < image_size or not 0 < size <= image_size - start:
+                raise ValueError(f"Invalid ISO extent for {path}")
+            records[(start, size)] = bool(child.file_flags & 0x80)
+            child = child.data_continuation
+    # Rock Ridge lookup can point at the trailing extent of a file over 4 GiB.
+    # Reconstruct the chain in directory order using the continued-file flag.
+    if not records or list(records.values()) != [True] * (len(records) - 1) + [False]:
+        raise ValueError(f"Incomplete ISO extent chain for {path}")
+    return list(records)
+
+
+def copy_extents(stream, target, spans):
+    for start, remaining in spans:
+        stream.seek(start)
+        while remaining:
+            data = stream.read(min(remaining, 2 * 1024**2))
+            if not data:
+                raise ValueError("ISO ended before the extracted file was complete")
+            target.write(data)
+            remaining -= len(data)
 
 
 def extract(image, output, signature=None):
+    import pycdlib
+
     trust = Path(__file__).resolve().parents[1] / "data" / "bootstrap"
     if signature is None:
         signature = trust / "livegui.iso.asc"
@@ -62,9 +86,9 @@ def extract(image, output, signature=None):
             source.open_fp(stream)
             try:
                 for iso_path, name in FILES.items():
-                    spans = iso_extents(source.get_record(rr_path=iso_path))
+                    spans = iso_extents(source, iso_path, before.st_size)
                     with (staging / name).open("wb") as target:
-                        source.get_file_from_iso_fp(target, rr_path=iso_path, blocksize=1024 * 1024)
+                        copy_extents(stream, target, spans)
                     entry = metadata["files"][name] = {"spans": spans}
                     if name != "image.squashfs":
                         with (staging / name).open("rb") as target:

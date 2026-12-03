@@ -1,0 +1,592 @@
+#include "prepared.h"
+
+#include <json-c/json.h>
+#include <string.h>
+
+#define MIB G_GUINT64_CONSTANT(1048576)
+#define GIB (1024 * MIB)
+#define HYPRLAND_OVERLAY_REVISION "36437e0f1cca16bddf46b31d2487270ea30a3fff"
+#define HYPRLAND_OVERLAY_SHA256 "d93f7be2ffee2788fa84a341078b9cc27aa0afc1da8176da819c766f8dc2b245"
+
+G_DEFINE_QUARK(gi-prepared-error, prepared_error)
+
+static gboolean reject(GError **error, PreparedError code, const char *message)
+{
+    g_set_error_literal(error, PREPARED_ERROR, code, message);
+    return FALSE;
+}
+
+static gboolean distinct_plain_keys(const char *payload, gsize length)
+{
+    /* JSON syntax has already been checked. All schema field names are
+     * literal ASCII, so aliases written with escapes are unnecessary. */
+    GHashTable *keys[24] = {0};
+    guint depth = 0;
+    gboolean valid = TRUE;
+    for (gsize i = 0; i < length && valid; ++i) {
+        char token = payload[i];
+        if (token == '{' || token == '[') {
+            if (depth == G_N_ELEMENTS(keys)) {
+                valid = FALSE;
+                break;
+            }
+            keys[depth++] = token == '{' ? g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL)
+                                         : NULL;
+        } else if (token == '}' || token == ']') {
+            g_assert(depth);
+            --depth;
+            g_clear_pointer(&keys[depth], g_hash_table_unref);
+        } else if (token == '"') {
+            gsize first = i + 1;
+            gboolean escaped = FALSE;
+            for (++i; i < length && payload[i] != '"'; ++i) {
+                if (payload[i] == '\\') {
+                    escaped = TRUE;
+                    ++i;
+                }
+            }
+            gsize after = i + 1;
+            while (after < length && g_ascii_isspace(payload[after]))
+                ++after;
+            if (depth && keys[depth - 1] && after < length && payload[after] == ':') {
+                g_autofree char *key = g_strndup(payload + first, i - first);
+                if (escaped || g_hash_table_contains(keys[depth - 1], key))
+                    valid = FALSE;
+                else
+                    g_hash_table_add(keys[depth - 1], g_steal_pointer(&key));
+            }
+        }
+    }
+
+    for (guint i = 0; i < depth; ++i)
+        g_clear_pointer(&keys[i], g_hash_table_unref);
+    return valid;
+}
+
+struct json_object *prepared_parse_object(const char *payload, gsize length, GError **error)
+{
+    if (!payload || !length || length > PREPARED_MAX_DOCUMENT_BYTES ||
+        memchr(payload, '\0', length) || !g_utf8_validate(payload, length, NULL)) {
+        reject(error, PREPARED_INVALID, "Invalid UTF-8 document size or contents.");
+        return NULL;
+    }
+
+    struct json_tokener *parser = json_tokener_new_ex(24);
+    if (!parser) {
+        reject(error, PREPARED_INVALID, "Cannot allocate a JSON parser.");
+        return NULL;
+    }
+
+    json_tokener_set_flags(parser, JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
+    struct json_object *root = json_tokener_parse_ex(parser, payload, (int)length);
+    gboolean valid = json_tokener_get_error(parser) == json_tokener_success &&
+                     json_tokener_get_parse_end(parser) == length &&
+                     json_object_is_type(root, json_type_object) && distinct_plain_keys(payload, length);
+    json_tokener_free(parser);
+    if (!valid) {
+        json_object_put(root);
+        reject(error, PREPARED_INVALID, "Expected one valid JSON object with unique, unescaped field names.");
+        return NULL;
+    }
+    return root;
+}
+
+static struct json_object *member(struct json_object *object, const char *name)
+{
+    struct json_object *value = NULL;
+    if (json_object_is_type(object, json_type_object))
+        json_object_object_get_ex(object, name, &value);
+    return value;
+}
+
+static const char *string_member(struct json_object *object, const char *name)
+{
+    struct json_object *value = member(object, name);
+    if (!json_object_is_type(value, json_type_string))
+        return NULL;
+
+    const char *text = json_object_get_string(value);
+    return strlen(text) == (gsize)json_object_get_string_len(value) ? text : NULL;
+}
+
+static gboolean member_is(struct json_object *object, const char *field, const char *expected)
+{
+    return g_strcmp0(string_member(object, field), expected) == 0;
+}
+
+static guint64 positive_member(struct json_object *object, const char *name)
+{
+    struct json_object *value = member(object, name);
+    if (!json_object_is_type(value, json_type_int) || json_object_get_int64(value) <= 0)
+        return 0;
+    guint64 number = json_object_get_uint64(value);
+    return number <= G_MAXINT64 ? number : 0;
+}
+
+static PreparedEvidence evidence_member(struct json_object *object, const char *name)
+{
+    struct json_object *value = member(object, name);
+    if (!json_object_is_type(value, json_type_boolean))
+        return PREPARED_UNKNOWN;
+    return json_object_get_boolean(value) ? PREPARED_YES : PREPARED_NO;
+}
+
+gboolean prepared_facts_read(struct json_object *object, PreparedFacts *facts, GError **error)
+{
+    if (!facts || !json_object_is_type(object, json_type_object))
+        return reject(error, PREPARED_INVALID, "Expected an independent executor facts object.");
+
+#define EVIDENCE(key) .key = evidence_member(object, #key)
+#define TEXT(key) .key = string_member(object, #key)
+#define BYTES(key) .key = positive_member(object, #key)
+    *facts = (PreparedFacts) {
+        EVIDENCE(virtual_machine), EVIDENCE(live_origin_protected), EVIDENCE(target_idle),
+        EVIDENCE(target_exclusive), EVIDENCE(boot_chain_verified), TEXT(target_stable_id),
+        TEXT(target_topology), TEXT(target_device_number), TEXT(target_layout_sha256),
+        BYTES(target_size_bytes), BYTES(workspace_available_bytes), BYTES(physical_ram_bytes),
+        TEXT(verified_stage3_sha256), BYTES(verified_stage3_size_bytes),
+        TEXT(verified_system_tree_sha256), BYTES(verified_system_tree_size_bytes),
+        BYTES(verified_installed_bytes), TEXT(verified_resolution_sha256),
+        TEXT(verified_repository_revision),
+    };
+#undef EVIDENCE
+#undef TEXT
+#undef BYTES
+    return TRUE;
+}
+
+static gboolean lowercase_hex(const char *value, gsize length)
+{
+    if (!value || strlen(value) != length)
+        return FALSE;
+    for (const char *ch = value; *ch; ++ch)
+        if (!g_ascii_isdigit(*ch) && (*ch < 'a' || *ch > 'f'))
+            return FALSE;
+    return TRUE;
+}
+
+static gboolean digest_matches(const char *recorded, const char *observed)
+{
+    return lowercase_hex(recorded, 64) && g_strcmp0(recorded, observed) == 0;
+}
+
+static gboolean fields_allowed(struct json_object *object, const char *const *fields)
+{
+    if (!json_object_is_type(object, json_type_object))
+        return FALSE;
+    json_object_object_foreach(object, field, value) {
+        (void)value;
+        if (!g_strv_contains(fields, field))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static gboolean member_matches(struct json_object *object, const char *field, const char *pattern)
+{
+    const char *value = string_member(object, field);
+    return value && g_regex_match_simple(pattern, value, 0, 0);
+}
+
+static gboolean preferences_valid(struct json_object *configuration)
+{
+    const char *const reserved_accounts[] = {"root", "nobody", "portage", "daemon", "bin", NULL};
+    const char *account = string_member(configuration, "account");
+
+    if (json_object_object_get_ex(configuration, "regional_formats", NULL) &&
+        !member_matches(configuration, "regional_formats", "\\A(?:en_US|pl_PL)\\.UTF-8\\z"))
+        return FALSE;
+    if (json_object_object_get_ex(configuration, "console_keymap", NULL) &&
+        !member_matches(configuration, "console_keymap", "\\A(?:pl|us)\\z"))
+        return FALSE;
+    if (json_object_object_get_ex(configuration, "graphical_keymaps", NULL) &&
+        !member_matches(configuration, "graphical_keymaps", "\\A(?:pl|us|pl,us|us,pl)\\z"))
+        return FALSE;
+    return member_matches(configuration, "hostname", "\\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\z") &&
+           member_matches(configuration, "account", "\\A[a-z_][a-z0-9_-]{0,30}\\z") &&
+           !g_strv_contains(reserved_accounts, account) &&
+           (member_is(configuration, "system_language", "en_US.UTF-8") ||
+            member_is(configuration, "system_language", "pl_PL.UTF-8")) &&
+           (member_is(configuration, "timezone", "UTC") ||
+            member_is(configuration, "timezone", "Europe/Warsaw"));
+}
+
+static gboolean supported_configuration(struct json_object *configuration)
+{
+    const char *const fields[] = {
+        "architecture", "firmware", "partitioning", "partition_table", "filesystem", "init",
+        "libc", "desktop_profile", "profile", "bootloader", "kernel", "initramfs",
+        "package_mode", "stability", "licenses", "hostname", "account",
+        "system_language", "timezone", "desktop_variant", "regional_formats", "console_keymap",
+        "graphical_keymaps", NULL
+    };
+    const char *const reference[][2] = {
+        {"architecture", "x86_64"}, {"firmware", "uefi"}, {"partitioning", "whole_disk"},
+        {"partition_table", "gpt"}, {"filesystem", "ext4"}, {"init", "systemd"},
+        {"libc", "glibc"},
+        {"initramfs", "dracut"},
+    };
+
+    if (!fields_allowed(configuration, fields))
+        return FALSE;
+    for (guint i = 0; i < G_N_ELEMENTS(reference); ++i)
+        if (!member_is(configuration, reference[i][0], reference[i][1]))
+            return FALSE;
+
+    gboolean console = member_is(configuration, "desktop_profile", "none") &&
+                       !json_object_object_get_ex(configuration, "desktop_variant", NULL);
+    gboolean hyprland = member_is(configuration, "desktop_profile", "hyprland") &&
+                        member_is(configuration, "desktop_variant", "sddm-uwsm-vmsvga") &&
+                        member_is(configuration, "kernel", "gentoo-kernel-bin");
+    return (console || hyprland) &&
+           member_is(configuration, "profile", "default/linux/amd64/23.0/desktop/systemd") &&
+           member_is(configuration, "bootloader", "grub") &&
+           (member_is(configuration, "kernel", "gentoo-kernel") ||
+            member_is(configuration, "kernel", "gentoo-kernel-bin")) &&
+           preferences_valid(configuration);
+}
+
+static gboolean boot_plan_supported(struct json_object *plan)
+{
+    const char *const boot_fields[] = {
+        "version", "kernel", "initramfs", "loader", "kernel_sha256", "initramfs_sha256", NULL
+    };
+    const char *const stages[] = {
+        "verify_stage3_signature", "verify_staged_packages_and_boot_files",
+        "authorize_current_disk", "replace_gpt", "format_esp", "format_root",
+        "extract_prepared_system", "configure_locale_accounts_network",
+        "install_uefi_fallback", "verify_target_and_unmount",
+    };
+    struct json_object *boot = member(plan, "boot");
+    struct json_object *operations = member(plan, "operations");
+
+    if (!fields_allowed(boot, boot_fields) ||
+        !member_matches(boot, "version", "\\A[0-9][A-Za-z0-9_.+-]{0,127}\\z") ||
+        !lowercase_hex(string_member(boot, "kernel_sha256"), 64) ||
+        !lowercase_hex(string_member(boot, "initramfs_sha256"), 64) ||
+        !(member_is(boot, "loader", "grub") || member_is(boot, "loader", "grub-efi")) ||
+        !lowercase_hex(string_member(plan, "nonce"), 32) ||
+        !json_object_is_type(operations, json_type_array) ||
+        json_object_array_length(operations) != G_N_ELEMENTS(stages))
+        return FALSE;
+
+    const char *version = string_member(boot, "version");
+    g_autofree char *kernel = g_strdup_printf("boot/vmlinuz-%s", version);
+    g_autofree char *initramfs = g_strdup_printf("boot/initramfs-%s.img", version);
+    if (!member_is(boot, "kernel", kernel) || !member_is(boot, "initramfs", initramfs))
+        return FALSE;
+
+    for (guint i = 0; i < G_N_ELEMENTS(stages); ++i) {
+        struct json_object *stage = json_object_array_get_idx(operations, i);
+        if (!json_object_is_type(stage, json_type_string) ||
+            json_object_get_string_len(stage) != (int)strlen(stages[i]) ||
+            !g_str_equal(json_object_get_string(stage), stages[i]))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static gboolean target_is_current(struct json_object *target, const PreparedFacts *facts)
+{
+    const char *const fields[] = {
+        "stable_id", "topology", "device_number", "size_bytes", "layout_sha256", NULL
+    };
+    const char *identity = string_member(target, "stable_id");
+    const char *topology = string_member(target, "topology");
+    const char *number = string_member(target, "device_number");
+    gboolean strong = identity && g_regex_match_simple(
+        "^(wwn|serial):[A-Za-z0-9][A-Za-z0-9_./:+ -]{3,199}$", identity, 0, 0);
+    if (strong) {
+        const char *serial = strchr(identity, ':') + 1;
+        strong = !g_regex_match_simple("^(unknown|none|unspecified|not available|null|(?:0x)?0+)$",
+                                      serial, G_REGEX_CASELESS, 0);
+    }
+    gboolean real_path = topology && g_str_has_prefix(topology, "/sys/devices/") &&
+                         strlen(topology) < 4096 && !strstr(topology, "//") &&
+                         !strstr(topology, "/../") && !strstr(topology, "/./") &&
+                         !g_str_has_suffix(topology, "/..") && !g_str_has_suffix(topology, "/.");
+    guint64 size = positive_member(target, "size_bytes");
+
+    return fields_allowed(target, fields) && strong && real_path && number &&
+           g_regex_match_simple("^[0-9]{1,10}:[0-9]{1,10}$", number, 0, 0) &&
+           size && size == facts->target_size_bytes &&
+           g_strcmp0(identity, facts->target_stable_id) == 0 &&
+           g_strcmp0(topology, facts->target_topology) == 0 &&
+           g_strcmp0(number, facts->target_device_number) == 0 &&
+           digest_matches(string_member(target, "layout_sha256"), facts->target_layout_sha256);
+}
+
+static gboolean material_path_valid(struct json_object *tree)
+{
+    const char *path = string_member(tree, "path");
+    return path && strlen(path) < 4096 &&
+           member_matches(tree, "path", "\\A[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*\\z") &&
+           !g_str_equal(path, ".") && !g_str_equal(path, "..") &&
+           !g_str_has_prefix(path, "./") && !g_str_has_prefix(path, "../") &&
+           !strstr(path, "/./") && !strstr(path, "/../") &&
+           !g_str_has_suffix(path, "/.") && !g_str_has_suffix(path, "/..");
+}
+
+static gboolean artifacts_verified(struct json_object *artifacts, const PreparedFacts *facts)
+{
+    const char *const kinds[] = {"stage3", "system_tree", NULL};
+    const char *const stage3_fields[] = {"sha256", "size_bytes", "filename", "sha512", "signer", NULL};
+    const char *const tree_fields[] = {"sha256", "size_bytes", "installed_bytes", "path", NULL};
+    struct json_object *stage3 = member(artifacts, "stage3");
+    struct json_object *tree = member(artifacts, "system_tree");
+    guint64 stage3_bytes = positive_member(stage3, "size_bytes");
+    guint64 tree_bytes = positive_member(tree, "size_bytes");
+    guint64 installed_bytes = positive_member(tree, "installed_bytes");
+
+    return fields_allowed(artifacts, kinds) && fields_allowed(stage3, stage3_fields) &&
+           fields_allowed(tree, tree_fields) && material_path_valid(tree) &&
+           stage3_bytes && tree_bytes && installed_bytes &&
+           member_matches(stage3, "filename", "\\Astage3-amd64-desktop-systemd-[0-9]{8}T[0-9]{6}Z\\.tar\\.xz\\z") &&
+           lowercase_hex(string_member(stage3, "sha512"), 128) &&
+           member_is(stage3, "signer", "13EBBDBEDE7A12775DFDB1BABB572E0E2D182910") &&
+           stage3_bytes == facts->verified_stage3_size_bytes &&
+           tree_bytes == facts->verified_system_tree_size_bytes &&
+           installed_bytes == facts->verified_installed_bytes &&
+           digest_matches(string_member(stage3, "sha256"), facts->verified_stage3_sha256) &&
+           digest_matches(string_member(tree, "sha256"), facts->verified_system_tree_sha256);
+}
+
+static gboolean resources_available(struct json_object *storage, const PreparedFacts *facts)
+{
+    const char *const fields[] = {
+        "esp_bytes", "minimum_target_bytes", "minimum_workspace_bytes", "minimum_ram_bytes", NULL
+    };
+    guint64 esp_bytes = positive_member(storage, "esp_bytes");
+    guint64 target_minimum = positive_member(storage, "minimum_target_bytes");
+    guint64 workspace_minimum = positive_member(storage, "minimum_workspace_bytes");
+    guint64 ram_minimum = positive_member(storage, "minimum_ram_bytes");
+
+    guint64 reserve_bytes = MAX(2 * GIB, facts->verified_installed_bytes / 4) + 4 * MIB;
+
+    return fields_allowed(storage, fields) && esp_bytes == 512 * MIB &&
+           facts->verified_installed_bytes <= G_MAXINT64 - esp_bytes - reserve_bytes &&
+           target_minimum >= MAX(4 * GIB, esp_bytes + facts->verified_installed_bytes + reserve_bytes) &&
+           target_minimum <= facts->target_size_bytes && workspace_minimum >= 64 * MIB &&
+           workspace_minimum <= facts->workspace_available_bytes && ram_minimum >= GIB &&
+           ram_minimum <= facts->physical_ram_bytes;
+}
+
+static gboolean use_is_valid(const char *use, GRegex *pattern)
+{
+    return use && strlen(use) <= 8192 && g_regex_match(pattern, use, 0, NULL);
+}
+
+static gboolean use_has_flag(const char *use, const char *flag)
+{
+    gsize length = strlen(flag);
+    for (const char *found = strstr(use, flag); found; found = strstr(found + length, flag))
+        if ((found == use || found[-1] == ' ') && (found[length] == ' ' || !found[length]))
+            return TRUE;
+    return FALSE;
+}
+
+static gboolean provenance_allowed(const char *mode, const char *source)
+{
+    return g_strcmp0(source, "stage3") == 0 ||
+           (g_strcmp0(source, "binary") == 0 && !g_str_equal(mode, "source")) ||
+           (g_strcmp0(source, "source") == 0 && !g_str_equal(mode, "binary_only"));
+}
+
+static const char *const hyprland_exceptions[] = {
+    "=dev-cpp/glaze-8.1.0::gentoo",
+    "=dev-cpp/sdbus-c++-2.3.1::gentoo",
+    "=dev-libs/hyprgraphics-0.6.0::hyproverlay",
+    "=dev-libs/hyprland-protocols-0.8.0::hyproverlay",
+    "=dev-libs/hyprlang-0.6.8::hyproverlay",
+    "=dev-util/hyprwayland-scanner-0.4.6::hyproverlay",
+    "=gui-apps/hypridle-0.1.8::hyproverlay",
+    "=gui-apps/hyprlock-0.9.7::hyproverlay",
+    "=gui-apps/uwsm-0.27.1::gentoo",
+    "=gui-libs/aquamarine-0.16.0::hyproverlay",
+    "=gui-libs/hyprcursor-0.1.14::hyproverlay",
+    "=gui-libs/hyprland-guiutils-0.2.2::hyproverlay",
+    "=gui-libs/hyprtoolkit-0.6.0::hyproverlay",
+    "=gui-libs/hyprutils-0.14.3::hyproverlay",
+    "=gui-libs/hyprwire-0.3.1::hyproverlay",
+    "=gui-libs/xdg-desktop-portal-hyprland-1.5.0::hyproverlay",
+    "=gui-wm/hyprland-0.57.2::hyproverlay",
+    "=sys-auth/hyprpolkitagent-0.2.0::hyproverlay",
+    NULL
+};
+
+static gboolean read_hyprland_exceptions(struct json_object *exceptions, GHashTable *accepted)
+{
+    const char *const fields[] = {"atom", "keyword", NULL};
+    for (gsize i = 0; i < json_object_array_length(exceptions); ++i) {
+        struct json_object *entry = json_object_array_get_idx(exceptions, i);
+        const char *atom = string_member(entry, "atom");
+        if (!fields_allowed(entry, fields) || !atom ||
+            !g_strv_contains(hyprland_exceptions, atom) ||
+            !member_is(entry, "keyword", "~amd64") ||
+            !g_hash_table_add(accepted, (gpointer)atom))
+            return FALSE;
+    }
+
+    return g_hash_table_contains(accepted, "=gui-wm/hyprland-0.57.2::hyproverlay") &&
+           g_hash_table_contains(accepted, "=gui-libs/aquamarine-0.16.0::hyproverlay") &&
+           g_hash_table_contains(accepted, "=gui-apps/uwsm-0.27.1::gentoo");
+}
+
+static gboolean closure_ready(struct json_object *configuration, struct json_object *resolution,
+                              const PreparedFacts *facts, GError **error)
+{
+    const char *const fields[] = {"repository_revision", "manifest_sha256", "exceptions", "packages",
+                                  "overlay_revision", "overlay_sha256", NULL};
+    const char *revision = string_member(resolution, "repository_revision");
+    const char *manifest = string_member(resolution, "manifest_sha256");
+    struct json_object *packages = member(resolution, "packages");
+    struct json_object *exceptions = member(resolution, "exceptions");
+    const char *mode = string_member(configuration, "package_mode");
+    gboolean hyprland = member_is(configuration, "desktop_profile", "hyprland");
+    g_autoptr(GHashTable) accepted = g_hash_table_new(g_str_hash, g_str_equal);
+
+    if (!fields_allowed(resolution, fields) || !lowercase_hex(revision, 40) ||
+        g_strcmp0(revision, facts->verified_repository_revision) ||
+        !digest_matches(manifest, facts->verified_resolution_sha256) ||
+        !json_object_is_type(packages, json_type_array) || !json_object_array_length(packages))
+        return reject(error, PREPARED_ARTIFACTS, "The pinned, verified package closure is missing or has changed.");
+    if (!member_is(configuration, "stability", "stable") ||
+        !member_is(configuration, "licenses", "@FREE") ||
+        !mode || (!g_str_equal(mode, "prefer_binary") && !g_str_equal(mode, "binary_only") &&
+                  !g_str_equal(mode, "source")) ||
+        !json_object_is_type(exceptions, json_type_array))
+        return reject(error, PREPARED_POLICY, "The reference profiles require stable keywords and @FREE licenses.");
+
+    if (hyprland) {
+        if (g_str_equal(mode, "binary_only") ||
+            !member_is(resolution, "overlay_revision", HYPRLAND_OVERLAY_REVISION) ||
+            !member_is(resolution, "overlay_sha256", HYPRLAND_OVERLAY_SHA256) ||
+            !read_hyprland_exceptions(exceptions, accepted))
+            return reject(error, PREPARED_POLICY, "Hyprland requires its audited overlay and exact keyword exceptions.");
+    } else if (json_object_array_length(exceptions) ||
+               json_object_object_get_ex(resolution, "overlay_revision", NULL) ||
+               json_object_object_get_ex(resolution, "overlay_sha256", NULL)) {
+        return reject(error, PREPARED_POLICY, "The console reference does not allow package exceptions or overlays.");
+    }
+
+    g_autoptr(GRegex) atom_pattern = g_regex_new(
+        "^=[A-Za-z0-9+_][A-Za-z0-9+_.-]*/[A-Za-z0-9+_][A-Za-z0-9+_-]*-[0-9][A-Za-z0-9._-]*(::gentoo|::hyproverlay)?$",
+        0, 0, NULL);
+    g_autoptr(GRegex) use_pattern = g_regex_new(
+        "\\A(?:[A-Za-z0-9+_@.-]+(?: [A-Za-z0-9+_@.-]+)*)?\\z", 0, 0, NULL);
+    g_autoptr(GChecksum) checksum = g_checksum_new(G_CHECKSUM_SHA256);
+    const char *previous = NULL;
+    gboolean vmsvga_mesa = FALSE;
+    gboolean vmsvga_polkit_agent = FALSE;
+    const char *const entry_fields[] = {"atom", "source", "use", "repository", NULL};
+
+    for (gsize i = 0; i < json_object_array_length(packages); ++i) {
+        struct json_object *entry = json_object_array_get_idx(packages, i);
+        const char *atom = string_member(entry, "atom");
+        const char *source = string_member(entry, "source");
+        struct json_object *unused = NULL;
+        gboolean has_use = json_object_is_type(entry, json_type_object) &&
+                           json_object_object_get_ex(entry, "use", &unused);
+        const char *use = has_use ? string_member(entry, "use") : "";
+        gboolean has_repository = json_object_is_type(entry, json_type_object) &&
+                                  json_object_object_get_ex(entry, "repository", &unused);
+        if (!fields_allowed(entry, entry_fields) || !atom || strlen(atom) > 512 ||
+            strchr(atom, '\n') || !g_regex_match(atom_pattern, atom, 0, NULL) ||
+            (previous && strcmp(previous, atom) >= 0) ||
+            !use_is_valid(use, use_pattern) || !provenance_allowed(mode, source))
+            return reject(error, PREPARED_POLICY, "An exact package or its USE/provenance violates the plan policy.");
+        gboolean overlay = g_str_has_suffix(atom, "::hyproverlay");
+        if ((overlay && (!hyprland || !g_str_equal(source, "source") ||
+                         !g_hash_table_contains(accepted, atom))) ||
+            (has_repository && !member_is(entry, "repository", overlay ? "hyproverlay" : "gentoo")))
+            return reject(error, PREPARED_POLICY, "The package repository is outside the verified profile.");
+        if (hyprland && g_str_equal(atom, "=gui-wm/hyprland-0.57.2::hyproverlay") &&
+            (!use_has_flag(use, "systemd") || !use_has_flag(use, "uwsm") ||
+             !use_has_flag(use, "guiutils") || !use_has_flag(use, "lua_single_target_lua5-4") ||
+             use_has_flag(use, "X") || use_has_flag(use, "hyprpm")))
+            return reject(error, PREPARED_POLICY, "Hyprland USE flags do not match the approved session variant.");
+        if (hyprland && g_str_equal(atom, "=media-libs/mesa-26.2.7::gentoo") &&
+            use_has_flag(use, "video_cards_vmware") && use_has_flag(use, "wayland"))
+            vmsvga_mesa = TRUE;
+        if (hyprland && g_str_equal(atom, "=gnome-extra/polkit-gnome-0.105-r2::gentoo"))
+            vmsvga_polkit_agent = TRUE;
+        g_hash_table_remove(accepted, atom);
+
+        g_autofree char *row = g_strdup_printf("%s\t%s\t%s\n", atom, source, use);
+        g_checksum_update(checksum, (const guchar *)row, strlen(row));
+        previous = atom;
+    }
+
+    if (g_hash_table_size(accepted))
+        return reject(error, PREPARED_POLICY, "An exception does not correspond to a package in the verified closure.");
+    if (hyprland && !vmsvga_mesa)
+        return reject(error, PREPARED_POLICY, "The package closure does not provide Mesa for VMSVGA and Wayland.");
+    if (hyprland && !vmsvga_polkit_agent)
+        return reject(error, PREPARED_POLICY, "The package closure does not provide the GTK authentication agent for VMSVGA.");
+
+    return digest_matches(manifest, g_checksum_get_string(checksum)) ||
+           reject(error, PREPARED_ARTIFACTS, "The package table does not match its verified digest.");
+}
+
+static const char *runtime_problem(const PreparedFacts *facts)
+{
+    if (!facts || facts->virtual_machine != PREPARED_YES)
+        return "The reference installer requires a positively identified VM.";
+    if (facts->live_origin_protected == PREPARED_NO)
+        return "The target conflicts with the protected live environment.";
+    if (facts->live_origin_protected != PREPARED_YES)
+        return "Cannot establish that the target is separate from all live media.";
+    if (facts->target_idle == PREPARED_NO)
+        return "The target is busy.";
+    if (facts->target_idle != PREPARED_YES)
+        return "Cannot establish that the target is idle.";
+    if (facts->target_exclusive != PREPARED_YES)
+        return "The executor does not hold an exclusive target lock.";
+    if (facts->boot_chain_verified != PREPARED_YES)
+        return "The staged boot chain has not been verified.";
+    return NULL;
+}
+
+gboolean prepared_plan_check(const char *payload, gsize length, const PreparedFacts *facts,
+                             const char *approved_sha256, GError **error)
+{
+    struct json_object *root = prepared_parse_object(payload, length, error);
+    if (!root)
+        return FALSE;
+
+    const char *const fields[] = {
+        "schema_version", "state", "installer_version", "configuration", "target",
+        "storage", "artifacts", "dependency_resolution", "boot", "operations", "nonce", NULL
+    };
+    struct json_object *configuration = member(root, "configuration");
+    gboolean pass = FALSE;
+    const char *problem = runtime_problem(facts);
+
+    if (member_is(root, "state", "draft") || positive_member(root, "schema_version") == 1)
+        reject(error, PREPARED_DRAFT, "A draft has no execution authority. Prepare the artifacts and resolve the plan.");
+    else if (!fields_allowed(root, fields) || positive_member(root, "schema_version") != PREPARED_SCHEMA_VERSION ||
+             !member_is(root, "state", "prepared") ||
+             !member_is(root, "installer_version", PREPARED_INSTALLER_VERSION) ||
+             !supported_configuration(configuration) || !boot_plan_supported(root))
+        reject(error, PREPARED_UNSUPPORTED, "Unsupported execution-plan version, state, or reference configuration.");
+    else if (problem)
+        reject(error, PREPARED_UNSAFE_RUNTIME, problem);
+    else if (!target_is_current(member(root, "target"), facts))
+        reject(error, PREPARED_CHANGED_TARGET, "The target is weakly identified or differs from the current snapshot.");
+    else if (!artifacts_verified(member(root, "artifacts"), facts))
+        reject(error, PREPARED_ARTIFACTS, "The authenticated stage3 or prepared system tree is missing or differs.");
+    else if (!resources_available(member(root, "storage"), facts))
+        reject(error, PREPARED_RESOURCES, "The target disk, workspace, or memory is too small for this plan.");
+    else if (closure_ready(configuration, member(root, "dependency_resolution"), facts, error)) {
+        g_autofree char *digest = g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+                                                              (const guchar *)payload, length);
+        if (digest_matches(approved_sha256, digest))
+            pass = TRUE;
+        else
+            reject(error, PREPARED_APPROVAL, "Fresh authorization for these exact plan bytes is required.");
+    }
+
+    json_object_put(root);
+    return pass;
+}
+

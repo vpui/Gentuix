@@ -1,0 +1,89 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    printf 'Gentoo Installer: %s\n' "$1" >&2
+    exit 1
+}
+
+case "$#" in
+    0) mode=auto ;;
+    1)
+        case "$1" in
+            --probe|--wizard|--fb|--x11|--minimal-gui|--minimal-gui-check|--minimal-gui-optical) mode=$1 ;;
+            --version)
+                base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+                printf 'Gentoo Installer %s\n' "$(cat -- "$base/VERSION")"
+                exit 0 ;;
+            --help)
+                printf '%s\n' 'Użycie: gentoo-installer [--version | --probe | --wizard | --fb | --x11 | --minimal-gui | --minimal-gui-check | --minimal-gui-optical]'
+                exit 0 ;;
+            *) fail 'Nieznana opcja. Użyj --help.' ;;
+        esac ;;
+    *) fail 'Oczekiwano jednej opcji. Użyj --help.' ;;
+esac
+
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] ||
+    fail 'Pakiet wymaga Linuksa x86-64.'
+
+base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+bin=$base/bin
+[ -d "$bin" ] || bin=$base/build
+
+if [ "$mode" = --probe ]; then
+    printf 'System: %s\n' "$(uname -srmo)"
+    if [ -d /sys/firmware/efi ]; then boot=UEFI; else boot=BIOS; fi
+    printf 'Rozruch: %s\nGraficzna sesja X11: %s\nWayland: %s\n' "$boot" "${DISPLAY:--}" "${WAYLAND_DISPLAY:--}"
+    head -n 1 /proc/meminfo
+    df -Pk "${TMPDIR:-/tmp}"
+    for path in /dev/fb0 /dev/dri/card* /dev/input/event*; do
+        [ ! -e "$path" ] || ls -l "$path"
+    done
+    if [ -r /proc/config.gz ] && command -v zcat >/dev/null 2>&1; then
+        zcat /proc/config.gz | grep -E '^(CONFIG_(DRM|FB_DEVICE)=|# CONFIG_(DRM|FB_DEVICE) is not set)' || :
+    fi
+    if command -v ip >/dev/null 2>&1; then
+        printf 'Domyślna trasa IPv4:\n'
+        ip -4 route show default
+    fi
+    printf 'Dostępne narzędzia:\n'
+    for command in curl wget gpg gpgv sha256sum tar ip lsblk setpriv python3 weston Xwayland; do
+        if found=$(command -v "$command"); then printf '  %s\n' "$found"; fi
+    done
+    exit 0
+fi
+
+if [ "$mode" = auto ]; then
+    if [ -n "${DISPLAY:-}" ]; then mode=--wizard; else mode=--fb; fi
+fi
+
+case "$mode" in
+    --minimal-gui|--minimal-gui-check)
+        [ "$(id -u)" -eq 0 ] && [ -t 0 ] ||
+            fail 'Ta próba wymaga konsoli administratora w dedykowanej VM.'
+        action=boot
+        [ "$mode" != --minimal-gui-check ] || action=verify
+        exec "$base/tools/minimal-boot-compact.sh" "$action" ;;
+    --minimal-gui-optical)
+        [ "$(id -u)" -eq 0 ] && [ -t 0 ] ||
+            fail 'Ta próba wymaga konsoli administratora w dedykowanej VM.'
+        exec "$base/tools/minimal-boot-probe.sh" --prompt-boot ;;
+    --wizard)
+        [ "$(id -u)" -ne 0 ] || fail 'Uruchom kreator jako użytkownik sesji LiveGUI, bez sudo.'
+        [ -n "${DISPLAY:-}" ] || fail 'Brak DISPLAY. Otwórz terminal w sesji X11 lub XWayland.'
+        [ -x "$bin/installer-wizard" ] || fail 'Brak pliku installer-wizard. Sprawdź zawartość pakietu.'
+        GENTOO_INSTALLER_DATA="$base/data" GDK_BACKEND=x11 exec "$bin/installer-wizard" ;;
+    --x11)
+        [ "$(id -u)" -ne 0 ] || fail 'Uruchom program jako użytkownik sesji LiveGUI, bez sudo.'
+        [ -n "${DISPLAY:-}" ] || fail 'Brak DISPLAY. Otwórz terminal w sesji X11 lub XWayland.'
+        [ -x "$bin/installer-x11" ] || fail 'Brak pliku installer-x11. Sprawdź zawartość pakietu.'
+        exec "$bin/installer-x11" ;;
+    --fb)
+        [ "$(id -u)" -eq 0 ] || fail 'Uruchom program jako root z lokalnej konsoli tekstowej.'
+        [ -t 0 ] || fail 'Framebuffer wymaga lokalnej konsoli tekstowej ze standardowym wejściem z konsoli.'
+        [ -c /dev/fb0 ] || fail 'Brak /dev/fb0. Sprawdź CONFIG_FB_DEVICE i urządzenia graficzne przez --probe. Aby otworzyć GUI, użyj Gentoo LiveGUI.'
+        uid=$(id -u nobody) || fail 'Brak konta nobody.'
+        gid=$(id -g nobody) || fail 'Brak głównej grupy konta nobody.'
+        [ -x "$bin/installer-fb" ] || fail 'Brak pliku installer-fb. Sprawdź zawartość pakietu.'
+        exec "$bin/installer-fb" "$uid" "$gid" ;;
+esac

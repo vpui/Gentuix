@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Minimal OpenRC live system provides DHCP and the udev database.
+setsid unshare --mount --propagation private /opt/gentoo-compact/start-gui.sh \
+    </dev/null >/run/gentoo-compact.log 2>&1 &

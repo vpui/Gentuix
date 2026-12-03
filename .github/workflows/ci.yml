@@ -1,0 +1,44 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_DATE_EPOCH: "0"
+      GSETTINGS_BACKEND: memory
+      NO_AT_BRIDGE: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 libgtk-3-dev libglib2.0-dev \
+            libjson-c-dev libx11-dev libfreetype6-dev zstd xvfb xauth
+      - name: Test model, worker, translations and GTK
+        run: make -j2 check check-reference check-ui
+      - name: Verify packaging and reproducibility
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          make -j2 bundle source-bundle
+          version=$(cat VERSION)
+          source_bundle=gentoo-installer-$version-source
+          tar -xzf "dist/$source_bundle.tar.gz" -C "$work"
+          make -C "$work/$source_bundle" -j2 bundle source-bundle
+          for archive in dist/*.tar.gz; do
+            cmp "$archive" "$work/$source_bundle/dist/${archive##*/}"
+          done

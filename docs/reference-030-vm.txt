@@ -1,0 +1,73 @@
+Gentoo Installer 0.3.0 — próba referencyjna VirtualBox 7.2.22r175245, 1 grudnia 2026
+Oficjalny Gentoo Minimal 20261101, kernel live 6.18.57
+
+SHA-256 zatwierdzonego planu: 195d25e7452bf3667d2cc9bf3155207ac7e8ed600170e50cb10da58602781bbb
+SHA-256 obrazu systemu: 2f6172633df2d38aa5263d598ff2cc53f8b1ba3aecdb4e49af4f12491096cb46
+Cel: serial:VBOX_HARDDISK_VB3453bc20-b210f9a6 (34359738368 bajtów)
+Dysk kontrolny po instalacji: /dev/disk/by-id/ata-VBOX_HARDDISK_VBb6ff7397-568c6c4a: OK
+Ukończone etapy: replace_gpt, format_esp, format_root, extract_prepared_system, configure_locale_accounts_network, install_uefi_fallback, sync_target, sync_efi, verify_target_and_unmount
+Między próbami system zgłosił: reboot: Restarting system
+
+Konfiguracja VirtualBox w obu rozruchach
+boot1=disk, boot2=none
+SATA 0 i 1: emptydrive
+SATA 2 i 4: none
+SATA 3: target-clean.vdi
+
+
+CLEAN_FIRST_BOOT
+0
+vmadmin
+6.18.65-gentoo-dist-bin
+Gentoo Base System release 2.18
+gentoo-vm ~ # findmnt -rn -o SOURCE,FSTYPE /; findmnt -rn -o SOURCE,FSTYPE /efi
+
+/dev/sda2 ext4
+/dev/sda1 vfat
+gentoo-vm ~ # grep -Eq "^[0-9a-f]{32}$" /etc/machine-id && stat -c "machine-id %U %a %s" /etc/machine-id
+
+machine-id root 444 33
+gentoo-vm ~ # systemctl is-active systemd-networkd systemd-resolved; ip -4 -br addr; ip -4 route
+
+active
+active
+lo               UNKNOWN        127.0.0.1/8
+enp0s3           UP             10.0.2.15/24 metric 1024
+default via 10.0.2.2 dev enp0s3 proto dhcp src 10.0.2.15 metric 1024
+10.0.2.0/24 dev enp0s3 proto kernel scope link src 10.0.2.15 metric 1024
+10.0.2.2 dev enp0s3 proto dhcp scope link src 10.0.2.15 metric 1024
+[trasa sieci hosta zanonimizowana]
+gentoo-vm ~ # getent ahostsv4 distfiles.gentoo.org | head -1
+
+138.199.17.171  STREAM 1060329950.rsc.cdn77.org
+gentoo-vm ~ # wget -q --timeout=12 --spider https://distfiles.gentoo.org/ && echo CLEAN_FIRST_HTTPS_OK
+
+CLEAN_FIRST_HTTPS_OK
+gentoo-vm ~ # localectl status; timedatectl show -p Timezone --value; echo CLEAN_FIRST_END
+
+System Locale: LANG=pl_PL.UTF-8
+    VC Keymap: pl
+   X11 Layout: (unset)
+Europe/Warsaw
+CLEAN_FIRST_END
+
+CLEAN_RESTART_BOOT
+0
+vmadmin
+6.18.65-gentoo-dist-bin
+/dev/sda2 ext4
+gentoo-vm ~ # ip -4 -br addr; ip -4 route; getent ahostsv4 distfiles.gentoo.org | head -1
+
+lo               UNKNOWN        127.0.0.1/8
+enp0s3           UP             10.0.2.15/24 metric 1024
+default via 10.0.2.2 dev enp0s3 proto dhcp src 10.0.2.15 metric 1024
+10.0.2.0/24 dev enp0s3 proto kernel scope link src 10.0.2.15 metric 1024
+10.0.2.2 dev enp0s3 proto dhcp scope link src 10.0.2.15 metric 1024
+[trasa sieci hosta zanonimizowana]
+138.199.17.171  STREAM 1060329950.rsc.cdn77.org
+gentoo-vm ~ # wget -q --timeout=12 --spider https://distfiles.gentoo.org/ && echo CLEAN_RESTART_HTTPS_OK
+
+CLEAN_RESTART_HTTPS_OK
+gentoo-vm ~ # echo CLEAN_RESTART_END
+
+CLEAN_RESTART_END

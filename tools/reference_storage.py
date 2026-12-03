@@ -1,0 +1,258 @@
+"""Read and recheck Linux storage state for the isolated reference worker."""
+
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+SYS_BLOCK = Path("/sys/dev/block")
+DEV_BLOCK = Path("/dev/block")
+
+
+class Refusal(RuntimeError):
+    """An observed fact is missing, unsafe, or incompatible with the plan."""
+
+
+def run(*args, capture=False, **kwargs):
+    return subprocess.run(args, check=True, env=SAFE_ENV, text=True,
+                          stdout=subprocess.PIPE if capture else None, **kwargs)
+
+
+def read(path):
+    return Path(path).read_text(encoding="utf-8").strip()
+
+
+def device_number(info):
+    return f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}"
+
+
+def unescape_mount(field):
+    return re.sub(r'\\([0-7]{3})', lambda match: chr(int(match[1], 8)), field)
+
+
+@dataclass(frozen=True)
+class Mount:
+    number: str
+    point: Path
+    filesystem: str
+    source: str
+    flags: str
+
+
+def mounts():
+    records = []
+    for line in read("/proc/self/mountinfo").splitlines():
+        before, after = line.split(" - ", 1)
+        _, _, number, _, point, flags, *_ = before.split()
+        filesystem, source, _ = after.split(" ", 2)
+        records.append(Mount(number, Path(unescape_mount(point)), filesystem,
+                             unescape_mount(source), flags))
+    if not records or not any(entry.point == Path("/") for entry in records):
+        raise Refusal("The current mount table could not be verified.")
+    return records
+
+
+def sys_block(number):
+    directory = (SYS_BLOCK / number).resolve(strict=True)
+    if not directory.is_relative_to("/sys/devices") or read(directory / "dev") != number:
+        raise Refusal(f"Unverified sysfs path for {number}.")
+    return directory
+
+
+def children(directory):
+    rows = []
+    for entry in directory.iterdir():
+        if entry.is_dir() and (entry / "partition").is_file():
+            rows.append((int(read(entry / "partition")), read(entry / "dev"), entry))
+    return sorted(rows)
+
+
+def check_fixture():
+    product = read("/sys/class/dmi/id/product_name")
+    vendor = read("/sys/class/dmi/id/sys_vendor")
+    if os.uname().machine != "x86_64" or not (
+        product == "VirtualBox" and vendor in {"innotek GmbH", "Oracle Corporation"}
+        or product in {"Standard PC (Q35 + ICH9, 2009)", "Standard PC (i440FX + PIIX, 1996)"}
+        and vendor == "QEMU"
+    ):
+        raise Refusal("This reference worker requires an x86-64 VirtualBox or QEMU guest.")
+    if not Path("/sys/firmware/efi").is_dir():
+        raise Refusal("UEFI boot could not be verified.")
+    secure_variables = list(Path("/sys/firmware/efi/efivars").glob("SecureBoot-*"))
+    if len(secure_variables) != 1 or secure_variables[0].read_bytes()[4:] != b"\0":
+        raise Refusal("This boot chain requires a guest with Secure Boot already off.")
+
+
+def protect_live(records):
+    """Confirm the dracut optical live origin. Return all currently mounted block IDs."""
+    match = re.search(r"(?:^|\s)root=live:CDLABEL=([A-Za-z0-9_.+-]+)(?=\s|$)",
+                      read("/proc/cmdline"))
+    if not match:
+        raise Refusal("The live kernel command line has no supported optical CDLABEL.")
+    protected = {entry.number for entry in records if (SYS_BLOCK / entry.number).exists()}
+    label = match[1]
+    # Validation combines the active mount, its block identity, optical type and
+    # filesystem label. Merely seeing a live ISO attached proves nothing.
+    candidates = []
+    for entry in records:
+        if entry.filesystem != "iso9660" or not re.fullmatch(r"/dev/sr\d+", entry.source):
+            continue
+        if entry.point not in {Path("/run/initramfs/live"), Path("/run/initramfs/iso")}:
+            continue
+        info = os.stat(entry.source)
+        if not stat.S_ISBLK(info.st_mode) or device_number(info) != entry.number:
+            raise Refusal("The live optical mount does not match its block device.")
+        directory = sys_block(entry.number)
+        if read(directory / "device/type") != "5":
+            raise Refusal("The live medium is not a verified optical device.")
+        actual_label = run("blkid", "-p", "-s", "LABEL", "-o", "value",
+                           entry.source, capture=True).stdout.strip()
+        if actual_label == label:
+            candidates.append(entry)
+    if len(candidates) != 1:
+        raise Refusal("The current optical live origin could not be established uniquely.")
+    optical = candidates[0]
+    squash = [
+        entry for entry in records if entry.filesystem == "squashfs"
+        and (SYS_BLOCK / entry.number / "loop/backing_file").exists()
+    ]
+    if not any(
+        Path(read(SYS_BLOCK / entry.number / "loop/backing_file")).is_relative_to(optical.point)
+        for entry in squash
+    ):
+        raise Refusal("No mounted squashfs loop links the live runtime to the optical origin.")
+    return protected
+
+
+def workspace_mount(workspace, records):
+    matches = [entry for entry in records if entry.point == workspace]
+    if len(matches) != 1 or matches[0].filesystem != "ext4" or "rw" not in matches[0].flags.split(","):
+        raise Refusal("Specify the root of a dedicated, writable ext4 workspace mount.")
+    if not (SYS_BLOCK / matches[0].number).exists():
+        raise Refusal("The dedicated workspace does not have a resolvable block backing.")
+    return matches[0]
+
+
+def check_in_use(number, directory, protected):
+    child_numbers = {item[1] for item in children(directory)}
+    members = [(number, directory), *((item[1], item[2]) for item in children(directory))]
+    if set([number, *child_numbers]) & protected:
+        raise Refusal("The proposed target or one of its partitions is mounted.")
+    for devno, member in members:
+        holders = member / "holders"
+        if not holders.is_dir() or any(holders.iterdir()):
+            raise Refusal(f"The target member {devno} has active or unknown holders.")
+    entries = read("/proc/swaps").splitlines()
+    if not entries or not entries[0].startswith("Filename"):
+        raise Refusal("Active swap devices could not be checked.")
+    for entry in entries[1:]:
+        source = Path(unescape_mount(entry.split()[0]))
+        if source.is_absolute():
+            try:
+                info = source.stat()
+            except OSError as exc:
+                raise Refusal(f"An active swap source could not be checked: {source}") from exc
+            if stat.S_ISBLK(info.st_mode) and device_number(info) in {number, *child_numbers}:
+                raise Refusal("The target contains active swap.")
+            if stat.S_ISREG(info.st_mode):
+                name = f"{os.major(info.st_dev)}:{os.minor(info.st_dev)}"
+                if name in {number, *child_numbers}:
+                    raise Refusal("The target contains an active swap file.")
+
+
+def layout_hash(fd, directory, size):
+    length = min(MIB, size)
+    fields = [(index, dev, read(path / "start"), read(path / "size"))
+              for index, dev, path in children(directory)]
+    digest = hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode())
+    offsets = {0, max(0, size - length)}
+    for offset in sorted(offsets):
+        chunk = os.pread(fd, length, offset)
+        if len(chunk) != length:
+            raise Refusal("The on-disk layout sample could not be read completely.")
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def stable_device(by_id):
+    if by_id.parent != Path("/dev/disk/by-id") or not by_id.is_symlink() or not re.fullmatch(
+        r"(ata|scsi|wwn|nvme|virtio)-[A-Za-z0-9_.:+-]+", by_id.name
+    ):
+        raise Refusal("Select an explicit whole disk through /dev/disk/by-id.")
+    if re.search(r"-part\d+$", by_id.name):
+        raise Refusal("Select a whole disk.")
+    return by_id.resolve(strict=True)
+
+
+def identity(by_id, workspace, *, exclusive=False):
+    records = mounts()
+    protected = protect_live(records)
+    workspace_mount(workspace, records)
+    path = stable_device(by_id)
+    flags = (os.O_RDWR | os.O_EXCL) if exclusive else os.O_RDONLY
+    fd = os.open(path, flags | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISBLK(info.st_mode):
+            raise Refusal("The chosen path does not refer to a block device.")
+        number = device_number(info)
+        directory = sys_block(number)
+        if (directory / "partition").exists() or read(directory / "ro") != "0" or read(directory / "removable") != "0":
+            raise Refusal("The target is read-only, removable, or a partition.")
+        if not (directory / "slaves").is_dir() or any((directory / "slaves").iterdir()):
+            raise Refusal("Stacked or unidentified block targets are outside the reference path.")
+        check_in_use(number, directory, protected)
+        properties = dict(line.split("=", 1) for line in run(
+            "udevadm", "info", "--query=property", "--path", str(directory),
+            capture=True).stdout.splitlines() if "=" in line)
+        if properties.get("DEVTYPE") != "disk" or properties.get("DEVNAME") != str(path):
+            raise Refusal("udev cannot confirm the selected whole disk.")
+        stable = properties.get("ID_WWN") or properties.get("ID_SERIAL")
+        if not stable or not re.fullmatch(r"[A-Za-z0-9_.:+-]{4,192}", stable):
+            raise Refusal("The chosen disk lacks a usable WWN or serial number.")
+        size = int(read(directory / "size")) * 512
+        facts = {
+            "stable_id": ("wwn:" if properties.get("ID_WWN") else "serial:") + stable,
+            "topology": str(directory), "device_number": number, "size_bytes": size,
+            "layout_sha256": layout_hash(fd, directory, size),
+        }
+        return facts, fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def assert_same(planned, observed, *, layout=True):
+    fields = ("stable_id", "topology", "device_number", "size_bytes")
+    if layout:
+        fields += ("layout_sha256",)
+    if any(planned[field] != observed[field] for field in fields):
+        raise Refusal("The target identity or layout changed. Start a new inspection and approval.")
+
+
+def open_partition(target, index):
+    directory = sys_block(target["device_number"])
+    found = [entry for entry in children(directory) if entry[0] == index]
+    if len(found) != 1:
+        raise Refusal(f"The planned partition {index} was not found uniquely.")
+    number = found[0][1]
+    path = (DEV_BLOCK / number).resolve(strict=True)
+    claim = os.open(path, os.O_RDWR | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    finally:
+        os.close(claim)
+    info = os.fstat(fd)
+    if not stat.S_ISBLK(info.st_mode) or device_number(info) != number:
+        os.close(fd)
+        raise Refusal("The opened partition differs from the planned kernel device.")
+    return path, fd, number
+

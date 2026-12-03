@@ -1,0 +1,31 @@
+Gentoo Minimal w VirtualBox 7.2.22, UEFI, VMSVGA
+Obraz: install-amd64-minimal-20261101T164556Z.iso
+Zapis wybranych wierszy z konsoli szeregowej
+
+System: Linux 6.18.57 x86_64 GNU/Linux
+Rozruch: UEFI
+Graficzna sesja X11: -
+Wayland: -
+MemTotal:        1462832 kB
+crw-rw---- 1 root input 13, 64 Nov 28 18:22 /dev/input/event0
+crw-rw---- 1 root input 13, 65 Nov 28 18:22 /dev/input/event1
+crw-rw---- 1 root input 13, 66 Nov 28 18:22 /dev/input/event2
+crw-rw---- 1 root input 13, 67 Nov 28 18:22 /dev/input/event3
+crw-rw---- 1 root input 13, 68 Nov 28 18:22 /dev/input/event4
+Dostępne narzędzia:
+  /usr/bin/curl
+  /usr/bin/wget
+  /usr/bin/gpg
+  /usr/bin/gpgv
+  /usr/bin/sha256sum
+  /usr/bin/tar
+  /usr/bin/ip
+  /usr/bin/lsblk
+  /usr/bin/python3
+/dev/tty1
+ls: cannot access '/dev/fb*': No such file or directory
+ls: cannot access '/dev/dri': No such file or directory
+# CONFIG_DRM is not set
+# CONFIG_FB_DEVICE is not set
+[   56.608726] efifb: mode is 1024x768x32, linelength=4096, pages=1
+Gentoo Installer: Brak /dev/fb0. Sprawdź sterownik grafiki albo użyj Gentoo LiveGUI.

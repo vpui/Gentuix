@@ -1,0 +1,51 @@
+Gentoo LiveGUI w VirtualBox 7.2.22, UEFI, VMSVGA
+Obraz: livegui-amd64-20260913T163055Z.iso
+Zapis z konsoli szeregowej
+
+System: Linux 7.2.5-gentoo-dist x86_64 GNU/Linux
+Rozruch: UEFI
+Graficzna sesja X11: :0
+Wayland: wayland-0
+MemTotal:        3004800 kB
+Filesystem     1024-blocks  Used Available Capacity Mounted on
+LiveOS_rootfs      1502400 61140   1441260       5% /
+crw-rw----+ 1 root video 226, 0 Nov 28 18:36 /dev/dri/card0
+crw-rw---- 1 root input 13, 64 Nov 28 18:36 /dev/input/event0
+crw-rw---- 1 root input 13, 65 Nov 28 18:36 /dev/input/event1
+crw-rw---- 1 root input 13, 66 Nov 28 18:36 /dev/input/event2
+crw-rw---- 1 root input 13, 67 Nov 28 18:36 /dev/input/event3
+crw-rw---- 1 root input 13, 68 Nov 28 18:36 /dev/input/event4
+crw-rw---- 1 root input 13, 69 Nov 28 18:36 /dev/input/event5
+crw-rw---- 1 root input 13, 70 Nov 28 18:36 /dev/input/event6
+crw-rw---- 1 root input 13, 71 Nov 28 18:36 /dev/input/event7
+CONFIG_DRM=y
+# CONFIG_FB_DEVICE is not set
+Domyślna trasa IPv4:
+default via 10.0.2.2 dev enp0s3 proto dhcp src 10.0.2.15 metric 100 
+Dostępne narzędzia:
+  /usr/bin/curl
+  /usr/bin/wget
+  /usr/bin/gpg
+  /usr/bin/gpgv
+  /usr/bin/sha256sum
+  /usr/bin/tar
+  /usr/bin/ip
+  /usr/bin/lsblk
+  /usr/bin/python3
+  /usr/bin/Xwayland
+Gentoo Installer: XWayland, uid=1000
+exit=0
+  UID   RSS COMMAND
+ 1000  5376 installer-x11
+uid=1000(gentoo) gid=100(users) groups=100(users),6(disk),10(wheel),11(floppy),18(audio),19(cdrom),35(games),85(usb),272(plugdev)
+	linux-vdso.so.1
+	libX11.so.6 => /usr/lib64/libX11.so.6
+	libc.so.6 => /usr/lib64/libc.so.6
+	libxcb.so.1 => /usr/lib64/libxcb.so.1
+	/lib64/ld-linux-x86-64.so.2
+	libXau.so.6 => /usr/lib64/libXau.so.6
+	libXdmcp.so.6 => /usr/lib64/libXdmcp.so.6
+NAME  TYPE RO SIZE
+loop0 loop  1 3.9G
+sr0   rom   1   4G
+sr1   rom   1 706K

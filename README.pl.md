@@ -4,7 +4,7 @@ Projekt docelowo instaluje i konfiguruje Gentoo od wyboru systemu, języków i s
 
 [Siedem priorytetów pełnego wydania](docs/wydanie-0.3.1.md#priorytety-pełnego-wydania) określa kolejność prac i kryteria odbioru.
 
-## Lokalny pakiet rozwojowy 0.3.2-dev.1
+## Pakiet rozwojowy 0.3.2-dev.2
 
 Kreator przechodzi przez osiem kroków i tworzy szkic JSON ze statusem profilu, wejściami do rozwiązania Portage, opisem celu i wynikami walidacji. Widoki Zalecany, Konfigurowany i Ekspercki odsłaniają kolejne opcje w tej samej konfiguracji. W każdym kroku można wyszukać widoczne ustawienia i przywrócić wartości domyślne. Profil środowiska dotyczy systemu docelowego. Kreator uruchamia się w bieżącej sesji LiveGUI.
 
@@ -20,13 +20,21 @@ Pakiet rozwojowy dodaje niemiecki katalog interfejsu do recenzji, podpisy pakiet
 
 Ten sam wykonawca zainstalował Gentoo z Hyprlandem 0.57.2 na dedykowanym VDI. W VirtualBox VMSVGA z wyłączonym 3D sprawdzono rozruch bez ISO, logowanie przez SDDM, uruchamianie aplikacji, sieć i cykl sesji. Sprawdzono też agenta polkit przez rzeczywiste uwierzytelnienie, odtwarzanie i rejestrację tonu testowego w VM, wybór pliku oraz odbiór klatek z udostępnionego monitora. [Raport kwalifikacji](docs/hyprland-vm.md) zawiera procedurę, wyniki i zakres dalszych prób.
 
-## Uruchomienie z LiveGUI
+## Uruchomienie z oficjalnego Minimal lub LiveGUI
 
-Wspólny bootstrap dobiera i weryfikuje pakiet dla oficjalnego Gentoo LiveGUI lub Minimal. Instrukcja dla wydawcy obejmuje docelowy adres HTTPS, podpisy i polecenie pierwszego pobrania. [Dystrybucja i uruchamianie bootstrapu](docs/bootstrap.md)
+Uruchom oficjalne ISO Gentoo `20261129T170102Z` i połącz się z internetem. Na Minimal wklej polecenie do lokalnej konsoli administratora. Na LiveGUI użyj terminala zalogowanego użytkownika pulpitu. Polecenie sprawdzi SHA-256 bootstrapu przed wykonaniem. Bootstrap zweryfikuje podpis wydawcy i dobierze paczkę.
+
+```sh
+b=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" -o "$b" https://github.com/vpui/Gentuix/releases/download/v0.3.2-dev.2/gentoo-bootstrap.sh && printf "%s  %s\n" f77792fd5762f3e30683dbb9a2eda9bc67d4d2c264563758f15488350019623a "$b" | sha256sum -c && bash "$b"; r=$?; [ -z "${b:-}" ] || rm -f -- "$b"; (exit "$r")
+```
+
+Publiczny start Minimal sprawdzono w bezdyskowej VM VirtualBox z UEFI, VMSVGA bez 3D, 3072 MiB RAM, jednym vCPU, NAT i zastanym stanem Secure Boot 0. Bootstrap pobiera około 114 MiB z luster Gentoo i uruchamia kreator z oryginalnym ISO Minimal w napędzie. Próba dotyczy startu GUI. Podpisany manifest wydania jest ważny do 2 stycznia 2027. [Wydanie rozwojowe i wyniki testów](https://github.com/vpui/Gentuix/releases/tag/v0.3.2-dev.2) · [Weryfikacja bootstrapu](docs/bootstrap.md)
+
+### Pakiety z własnej kompilacji
 
 Przenieś archiwum, plik SHA-256 i podpis z `dist/` do środowiska live. Weryfikuj podpis zaufanym publicznym kluczem wydawcy oraz pełnym odciskiem uzyskanym niezależnie od plików do pobrania. Narzędzie `tools/release-signature.sh` uruchamiaj z zaufanych źródeł. Lokalny klucz QA służy wyłącznie do odtworzenia prób opisanych w macierzy.
 
-    archive=gentoo-installer-0.3.2-dev.1-linux-x86_64.tar.gz
+    archive=gentoo-installer-0.3.2-dev.2-linux-x86_64.tar.gz
     sh /ścieżka/do/zaufanego/release-signature.sh verify "$KEYRING" "$SIGNING_FINGERPRINT" "$archive" &&
     tar -xzf "$archive" &&
     cd "${archive%.tar.gz}" &&
@@ -39,7 +47,7 @@ Uruchom jako użytkownik sesji, bez `sudo`, z terminala LiveGUI. Flaga `--wizard
 
 Na oficjalnym Minimal uruchom `./gentoo-installer --probe` z konsoli po rozpakowaniu i weryfikacji pakietu. Bezpośredni start graficzny wymaga sesji X11 lub XWayland. Tryb diagnostyczny `--fb` wymaga aktywnej lokalnej konsoli, urządzenia RGB `/dev/fb0` i evdev.
 
-Z pakietu `0.3.2-dev.1-minimal-x86_64` polecenie `./gentoo-installer --minimal-gui` samo sprawdza pliki rozruchowe, zmienia jądro i uruchamia kreator nad systemem plików oryginalnego Minimal. Wariant laboratoryjny używa bezdyskowej VM VirtualBox z UEFI. [Przygotowanie paczki i uruchomienie](docs/minimal-compact.md)
+Z publicznego pakietu `0.3.2-dev.2-minimal-x86_64` tryb `--minimal-gui` składa pliki rozruchowe ze zweryfikowanych fragmentów Gentoo, zmienia jądro i uruchamia kreator nad systemem plików oryginalnego Minimal. Wariant kwalifikowany używa bezdyskowej VM VirtualBox z UEFI. [Przygotowanie paczki i uruchomienie](docs/minimal-compact.md)
 
 Instalację z konsoli wykonują `tools/prepare-reference.py` i `tools/install-reference.py` z tego samego pakietu. Referencyjna instalacja z oficjalnego Minimal 20261101 została sprawdzona w VirtualBox do rozruchu z dysku bez ISO. [Procedura konsolowa](docs/wydanie-0.3.md#próba-referencyjna-w-vm).
 

@@ -2,6 +2,8 @@
 
 ## Development
 
+- Local `0.3.2-dev.26` fixes a wizard crash when the swap inventory is missing or empty. The disk stays unavailable for installation when the kernel inventory is incomplete. A valid header with no swaps is accepted. Added disk usage and plan validation regression tests.
+
 - Local `0.3.2-dev.25` prepares a private LXQt Openbox template so Super+E launches PCManFM-Qt. The worker checks its digest and mode before disk approval. Existing LXQt material stays separate. The shortcut passed a disk-only restart on a test copy of dev.24. Fresh dev.25 installation still needs qualification.
 - Minimal checks workspace UUID uniqueness in automatic and explicit selection, then repeats the device checks before mounting. MATE plans and archives require the NetworkManager applet. Added Cinnamon guest probes and shared the file chooser and audio tests with LXQt.
 

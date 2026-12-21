@@ -184,6 +184,57 @@ static void rtl_catalogue_uses_english_rules_for_its_fallback(void)
     g_assert_cmpint(g_rmdir(root), ==, 0);
 }
 
+static void disk_usage_requires_swap_inventory(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *root = g_dir_make_tmp("gentuix-proc-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *self = g_build_filename(root, "self", NULL);
+    g_autofree char *mountinfo = g_build_filename(self, "mountinfo", NULL);
+    g_autofree char *swaps = g_build_filename(root, "swaps", NULL);
+    g_assert_cmpint(g_mkdir(self, 0700), ==, 0);
+    g_assert_true(g_file_set_contents(mountinfo, "36 25 8:1 / / rw - ext4 /dev/sda1 rw\n", -1, &error));
+    g_assert_no_error(error);
+
+    const char *invalid[] = {
+        NULL, "", " \n", "unexpected header\n", "Filename only\n",
+        "Filename Type Size Used Priority\n/dev/sdb2 partition",
+        "Filename Type Size Used Priority\nsdb2 partition 4096 0 -2"
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(invalid); ++i) {
+        if (invalid[i]) {
+            g_assert_true(g_file_set_contents(swaps, invalid[i], -1, &error));
+            g_assert_no_error(error);
+        }
+        gboolean known = TRUE;
+        g_autoptr(GHashTable) used = hardware_probe_usage(root, &known);
+        g_assert_false(known);
+        g_assert_true(g_hash_table_contains(used, "8:1"));
+    }
+
+    const char *header = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n";
+    g_assert_true(g_file_set_contents(swaps, header, -1, &error));
+    g_assert_no_error(error);
+    gboolean known = FALSE;
+    g_autoptr(GHashTable) idle = hardware_probe_usage(root, &known);
+    g_assert_true(known);
+    g_assert_cmpuint(g_hash_table_size(idle), ==, 1);
+
+    g_autofree char *active = g_strconcat(header, "/dev/sdb2   partition\t4096 0 -2\n", NULL);
+    g_assert_true(g_file_set_contents(swaps, active, -1, &error));
+    g_assert_no_error(error);
+    g_autoptr(GHashTable) used = hardware_probe_usage(root, &known);
+    g_assert_true(known);
+    g_assert_true(g_hash_table_contains(used, "sdb2"));
+    g_assert_cmpint(g_unlink(mountinfo), ==, 0);
+    g_autoptr(GHashTable) partial = hardware_probe_usage(root, &known);
+    g_assert_false(known);
+    g_assert_true(g_hash_table_contains(partial, "sdb2"));
+    g_assert_cmpint(g_unlink(swaps), ==, 0);
+    g_assert_cmpint(g_rmdir(self), ==, 0);
+    g_assert_cmpint(g_rmdir(root), ==, 0);
+}
+
 static void target_change_invalidates_selection(void)
 {
     InstallConfig config;
@@ -204,6 +255,12 @@ static void target_change_invalidates_selection(void)
     g_autoptr(DraftPlan) original = plan_build(&config, profile, &hardware);
     g_assert_cmpstr(execution_blocker(original), ==, "review.draft_only");
     g_assert_false(has_issue(original->issues, "issue.disk_changed"));
+
+    disk.use_known = FALSE;
+    g_autoptr(DraftPlan) unknown = plan_build(&config, profile, &hardware);
+    g_assert_true(has_issue(unknown->issues, "issue.disk_use_unknown"));
+    g_assert_cmpstr(execution_blocker(unknown), ==, "review.invalid");
+    disk.use_known = TRUE;
 
     disk.logical_sector_bytes = 4096;
     g_autoptr(DraftPlan) changed_geometry = plan_build(&config, profile, &hardware);
@@ -289,6 +346,7 @@ int main(int argc, char **argv)
     g_test_add_func("/model/plan", plan_is_structured_and_cannot_execute);
     g_test_add_func("/model/i18n", independent_translation_and_plural_forms);
     g_test_add_func("/model/i18n-rtl-fallback", rtl_catalogue_uses_english_rules_for_its_fallback);
+    g_test_add_func("/model/disk-usage", disk_usage_requires_swap_inventory);
     g_test_add_func("/model/target-swap", target_change_invalidates_selection);
     g_test_add_func("/model/components", selected_components_affect_package_roots);
     g_test_add_func("/model/hardware-graphics", detects_multiple_pci_graphics_devices);

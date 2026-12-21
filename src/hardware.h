@@ -32,6 +32,7 @@ typedef struct {
 } Hardware;
 
 Hardware *hardware_probe(void);
+GHashTable *hardware_probe_usage(const char *proc_directory, gboolean *known);
 GPtrArray *hardware_probe_graphics(const char *devices_directory);
 void hardware_free(Hardware *hardware);
 char *disk_fingerprint(const Disk *disk);

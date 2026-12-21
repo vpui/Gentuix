@@ -91,10 +91,10 @@ GPtrArray *hardware_probe_graphics(const char *devices_directory)
     return graphics;
 }
 
-static GHashTable *mounted_devices(gboolean *known)
+GHashTable *hardware_probe_usage(const char *proc_directory, gboolean *known)
 {
     GHashTable *devices = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    g_autofree char *mounts = read_text("/proc/self", "mountinfo");
+    g_autofree char *mounts = read_text(proc_directory, "self/mountinfo");
     g_auto(GStrv) lines = g_strsplit(mounts, "\n", -1);
     *known = FALSE;
     for (guint i = 0; lines[i]; ++i) {
@@ -110,18 +110,32 @@ static GHashTable *mounted_devices(gboolean *known)
             g_hash_table_add(devices, g_strdup(fields[2]));
     }
 
-    g_autofree char *swaps = read_text("/proc", "swaps");
+    g_autofree char *swaps = read_text(proc_directory, "swaps");
     g_auto(GStrv) swap_lines = g_strsplit(swaps, "\n", -1);
-    if (!g_str_has_prefix(swaps, "Filename"))
+    /* An unreadable or empty file has no header. Only a valid header
+     * followed by zero rows means we know there is no active swap. */
+    if (!swap_lines[0])
         *known = FALSE;
-    for (guint i = 1; swap_lines[i]; ++i) {
-        char *end = strpbrk(swap_lines[i], " \t");
-        if (end)
-            *end = '\0';
-        if (g_str_has_prefix(swap_lines[i], "/dev/")) {
-            g_autofree char *base = g_path_get_basename(swap_lines[i]);
-            g_hash_table_add(devices, g_strdup(base));
+    for (guint i = 0; swap_lines[i]; ++i) {
+        static const char *const header[] = {"Filename", "Type", "Size", "Used", "Priority"};
+        char *state = NULL;
+        char *source = strtok_r(swap_lines[i], " \t", &state);
+        guint count = 0;
+        for (char *field = source; field; field = strtok_r(NULL, " \t", &state)) {
+            if (i == 0 && (count >= G_N_ELEMENTS(header) || !g_str_equal(field, header[count])))
+                *known = FALSE;
+            ++count;
         }
+        if (count != G_N_ELEMENTS(header)) {
+            *known = FALSE;
+            continue;
+        }
+        if (i == 0)
+            continue;
+        if (!g_path_is_absolute(source))
+            *known = FALSE;
+        else if (g_str_has_prefix(source, "/dev/"))
+            g_hash_table_add(devices, g_path_get_basename(source));
     }
     return devices;
 }
@@ -238,7 +252,7 @@ Hardware *hardware_probe(void)
 
     GDir *dir = g_dir_open("/sys/block", 0, NULL);
     gboolean known;
-    g_autoptr(GHashTable) mounted = mounted_devices(&known);
+    g_autoptr(GHashTable) mounted = hardware_probe_usage("/proc", &known);
     if (dir) {
         const char *name;
         while ((name = g_dir_read_name(dir))) {

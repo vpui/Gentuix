@@ -439,6 +439,20 @@ class ReferenceWorkerTests(unittest.TestCase):
                     preparer["PreparationError"], "outside the reviewed reference"):
                 read(line, desktop)
 
+    def test_fastjsonschema_source_is_pinned_to_cinnamon(self):
+        module = run_path(str(TOOLS / "prepare-reference.py"))
+        read = module["resolution_transactions"]
+        atom = "dev-python/fastjsonschema-2.22.2::gentoo"
+        flags = 'USE="-test" PYTHON_TARGETS="python3_14 -python3_12 -python3_13"'
+        row = f"[ebuild  N     ] {atom} {flags} 377 KiB\n"
+        self.assertEqual(read(row, "cinnamon"), [("ebuild", atom, flags)])
+        for candidate, profile in ((row, "lxqt"), (row, "none"),
+                                   (row.replace("2.22.2", "2.22.3"), "cinnamon"),
+                                   (row.replace("2.22.2", "2.22.2-r1"), "cinnamon"),
+                                   (row.replace("::gentoo", "::overlay"), "cinnamon")):
+            with self.subTest(candidate=candidate, profile=profile), self.assertRaises(module["PreparationError"]):
+                read(candidate, profile)
+
     def test_plasma_source_fallback_matches_the_pinned_kde_frameworks(self):
         preparer = run_path(str(TOOLS / "prepare-reference.py"))
         transactions = preparer["resolution_transactions"]

@@ -197,6 +197,7 @@ CINNAMON_USE = (
     "=dev-libs/libxmlb-0.3.28 introspection\n"
 )
 CINNAMON_SOURCE_ATOMS = LIGHTDM_SOURCE_ATOMS | {
+    "dev-python/fastjsonschema-2.22.2",
     "app-accessibility/caribou-0.4.21-r9", "dev-python/pyinotify-0.9.6-r1", "dev-python/python-pam-2.1.0",
     "dev-python/python3-xapp-3.0.2", "dev-python/pytz-2026.5", "dev-python/setproctitle-1.3.8",
     "dev-python/six-1.17.0", "gnome-extra/cinnamon-6.6.9", "gnome-extra/cinnamon-control-center-6.6.0",

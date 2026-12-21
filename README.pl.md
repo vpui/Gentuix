@@ -4,7 +4,7 @@ Projekt docelowo instaluje i konfiguruje Gentoo od wyboru systemu, języków i s
 
 [Siedem priorytetów pełnego wydania](docs/wydanie-0.3.1.md#priorytety-pełnego-wydania) określa kolejność prac i kryteria odbioru.
 
-## Pakiet rozwojowy 0.3.2-dev.2
+## Publiczny pakiet rozwojowy 0.3.2-dev.2
 
 Kreator przechodzi przez osiem kroków i tworzy szkic JSON ze statusem profilu, wejściami do rozwiązania Portage, opisem celu i wynikami walidacji. Widoki Zalecany, Konfigurowany i Ekspercki odsłaniają kolejne opcje w tej samej konfiguracji. W każdym kroku można wyszukać widoczne ustawienia i przywrócić wartości domyślne. Profil środowiska dotyczy systemu docelowego. Kreator uruchamia się w bieżącej sesji LiveGUI.
 
@@ -20,6 +20,10 @@ Pakiet rozwojowy dodaje niemiecki katalog interfejsu do recenzji, podpisy pakiet
 
 Ten sam wykonawca zainstalował Gentoo z Hyprlandem 0.57.2 na dedykowanym VDI. W VirtualBox VMSVGA z wyłączonym 3D sprawdzono rozruch bez ISO, logowanie przez SDDM, uruchamianie aplikacji, sieć i cykl sesji. Sprawdzono też agenta polkit przez rzeczywiste uwierzytelnienie, odtwarzanie i rejestrację tonu testowego w VM, wybór pliku oraz odbiór klatek z udostępnionego monitora. [Raport kwalifikacji](docs/hyprland-vm.md) zawiera procedurę, wyniki i zakres dalszych prób.
 
+## Lokalne prace nad 1.0
+
+Wersja `0.3.2-dev.4` zainstalowała Gentoo bez pulpitu z kreatora uruchomionego na oficjalnym Minimal. Na dedykowanym VDI w VirtualBox sprawdzono pierwszy rozruch i restart po odłączeniu ISO oraz woluminu roboczego. Próba obejmowała systemd, UEFI, GPT i ext4. Lokalny `0.3.2-dev.19` zainstalował KDE Plasma 6.7.6 z oficjalnego Minimal na nowym VDI. Portage zastosowało poprawkę PipeWire podczas przygotowania. Po odłączeniu ISO i roboczego VDI przeszły trzy rozruchy i pięć logowań przez SDDM do KWin Wayland. Sprawdzono Dolphin, graficzne polkit, blokadę ekranu, portale plików i udostępniania ekranu, Ethernet i dźwięk przez monitor wyjścia AC97. Lokalny `0.3.2-dev.6` przeszedł tę samą ścieżkę z Minimal dla GNOME. Na dwóch rozruchach z docelowego VDI potwierdzono GDM, GNOME Shell z Mutterem 50.6 na Waylandzie, wybór pliku przez portal GNOME, Ethernet i odtwarzanie przez PipeWire. Lokalny `0.3.2-dev.7` zainstalował Xfce 4.20 z tego samego kreatora uruchomionego na oficjalnym Minimal. Dwa rozruchy z VDI w VirtualBox potwierdziły LightDM, Xfwm na X11, polkit, blokadę ekranu, wybór pliku przez portal GTK, Ethernet i odtwarzanie przez PipeWire. [Macierz i kryteria 1.0](docs/stabilne-wydanie.md) · [Procedura lokalnej próby Minimal](docs/kreator-instalacja.md#automatyczne-przygotowanie-wariantu-bez-pulpitu)
+
 ## Uruchomienie z oficjalnego Minimal lub LiveGUI
 
 Uruchom oficjalne ISO Gentoo `20261129T170102Z` i połącz się z internetem. Na Minimal wklej polecenie do lokalnej konsoli administratora. Na LiveGUI użyj terminala zalogowanego użytkownika pulpitu. Polecenie sprawdzi SHA-256 bootstrapu przed wykonaniem. Bootstrap zweryfikuje podpis wydawcy i dobierze paczkę.
@@ -32,9 +36,9 @@ Publiczny start Minimal sprawdzono w bezdyskowej VM VirtualBox z UEFI, VMSVGA be
 
 ### Pakiety z własnej kompilacji
 
-Przenieś archiwum, plik SHA-256 i podpis z `dist/` do środowiska live. Weryfikuj podpis zaufanym publicznym kluczem wydawcy oraz pełnym odciskiem uzyskanym niezależnie od plików do pobrania. Narzędzie `tools/release-signature.sh` uruchamiaj z zaufanych źródeł. Lokalny klucz QA służy wyłącznie do odtworzenia prób opisanych w macierzy.
+Przenieś archiwum, plik SHA-256 i podpis z `dist/` do środowiska live. Weryfikuj podpis zaufanym publicznym kluczem wydawcy oraz pełnym odciskiem uzyskanym niezależnie od plików do pobrania. Narzędzie `tools/release-signature.sh` uruchamiaj z zaufanych źródeł. Lokalny klucz QA służy wyłącznie do odtworzenia prób opisanych w macierzy. Użyj nazwy faktycznie zbudowanego archiwum. Poniższe polecenia pokazują nazwę bieżącej wersji lokalnej.
 
-    archive=gentoo-installer-0.3.2-dev.2-linux-x86_64.tar.gz
+    archive=gentoo-installer-0.3.2-dev.7-linux-x86_64.tar.gz
     sh /ścieżka/do/zaufanego/release-signature.sh verify "$KEYRING" "$SIGNING_FINGERPRINT" "$archive" &&
     tar -xzf "$archive" &&
     cd "${archive%.tar.gz}" &&

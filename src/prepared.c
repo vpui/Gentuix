@@ -194,20 +194,27 @@ static gboolean preferences_valid(struct json_object *configuration)
     const char *account = string_member(configuration, "account");
 
     if (json_object_object_get_ex(configuration, "regional_formats", NULL) &&
-        !member_matches(configuration, "regional_formats", "\\A(?:en_US|pl_PL)\\.UTF-8\\z"))
+        !member_matches(configuration, "regional_formats", "\\A(?:de_DE|en_US|pl_PL)\\.UTF-8\\z"))
         return FALSE;
     if (json_object_object_get_ex(configuration, "console_keymap", NULL) &&
-        !member_matches(configuration, "console_keymap", "\\A(?:pl|us)\\z"))
+        !member_matches(configuration, "console_keymap", "\\A(?:de|pl|us)\\z"))
         return FALSE;
-    if (json_object_object_get_ex(configuration, "graphical_keymaps", NULL) &&
-        !member_matches(configuration, "graphical_keymaps", "\\A(?:pl|us|pl,us|us,pl)\\z"))
-        return FALSE;
+    if (json_object_object_get_ex(configuration, "graphical_keymaps", NULL)) {
+        const char *layouts = string_member(configuration, "graphical_keymaps");
+        if (!layouts || !g_regex_match_simple("\\A(?:de|pl|us)(?:,(?:de|pl|us)){0,2}\\z", layouts, 0, 0))
+            return FALSE;
+        g_auto(GStrv) names = g_strsplit(layouts, ",", -1);
+        for (guint i = 1; names[i]; ++i)
+            for (guint j = 0; j < i; ++j)
+                if (g_str_equal(names[i], names[j]))
+                    return FALSE;
+    }
     return member_matches(configuration, "hostname", "\\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\z") &&
            member_matches(configuration, "account", "\\A[a-z_][a-z0-9_-]{0,30}\\z") &&
            !g_strv_contains(reserved_accounts, account) &&
-           (member_is(configuration, "system_language", "en_US.UTF-8") ||
-            member_is(configuration, "system_language", "pl_PL.UTF-8")) &&
+           member_matches(configuration, "system_language", "\\A(?:de_DE|en_US|pl_PL)\\.UTF-8\\z") &&
            (member_is(configuration, "timezone", "UTC") ||
+            member_is(configuration, "timezone", "Europe/Berlin") ||
             member_is(configuration, "timezone", "Europe/Warsaw"));
 }
 
@@ -222,7 +229,7 @@ static gboolean supported_configuration(struct json_object *configuration)
     };
     const char *const reference[][2] = {
         {"architecture", "x86_64"}, {"firmware", "uefi"}, {"partitioning", "whole_disk"},
-        {"partition_table", "gpt"}, {"filesystem", "ext4"}, {"init", "systemd"},
+        {"partition_table", "gpt"}, {"filesystem", "ext4"},
         {"libc", "glibc"},
         {"initramfs", "dracut"},
     };
@@ -235,11 +242,39 @@ static gboolean supported_configuration(struct json_object *configuration)
 
     gboolean console = member_is(configuration, "desktop_profile", "none") &&
                        !json_object_object_get_ex(configuration, "desktop_variant", NULL);
+    gboolean openrc = member_is(configuration, "init", "openrc");
+    if (openrc ? (!console || !member_is(configuration, "kernel", "gentoo-kernel-bin") ||
+                  !member_is(configuration, "package_mode", "prefer_binary")) :
+                 !member_is(configuration, "init", "systemd"))
+        return FALSE;
     gboolean hyprland = member_is(configuration, "desktop_profile", "hyprland") &&
                         member_is(configuration, "desktop_variant", "sddm-uwsm-vmsvga") &&
                         member_is(configuration, "kernel", "gentoo-kernel-bin");
-    return (console || hyprland) &&
-           member_is(configuration, "profile", "default/linux/amd64/23.0/desktop/systemd") &&
+    gboolean plasma = member_is(configuration, "desktop_profile", "plasma") &&
+                      member_is(configuration, "desktop_variant", "sddm-wayland-vmsvga") &&
+                      member_is(configuration, "kernel", "gentoo-kernel-bin") &&
+                      member_is(configuration, "package_mode", "prefer_binary");
+    gboolean gnome = member_is(configuration, "desktop_profile", "gnome") &&
+                     member_is(configuration, "desktop_variant", "gdm-wayland-vmsvga") &&
+                     member_is(configuration, "kernel", "gentoo-kernel-bin") &&
+                     member_is(configuration, "package_mode", "prefer_binary");
+    gboolean lightdm_x11 = (member_is(configuration, "desktop_profile", "xfce") ||
+                            member_is(configuration, "desktop_profile", "mate") ||
+                            member_is(configuration, "desktop_profile", "cinnamon") ||
+                            member_is(configuration, "desktop_profile", "i3")) &&
+                           member_is(configuration, "desktop_variant", "lightdm-x11-vmsvga") &&
+                           member_is(configuration, "kernel", "gentoo-kernel-bin") &&
+                           member_is(configuration, "package_mode", "prefer_binary");
+    gboolean lxqt = member_is(configuration, "desktop_profile", "lxqt") &&
+                    member_is(configuration, "desktop_variant", "sddm-x11-openbox-vmsvga") &&
+                    member_is(configuration, "kernel", "gentoo-kernel-bin") &&
+                    member_is(configuration, "package_mode", "prefer_binary");
+    const char *profile = plasma ? "default/linux/amd64/23.0/desktop/plasma/systemd" :
+                          gnome ? "default/linux/amd64/23.0/desktop/gnome/systemd" :
+                          openrc ? "default/linux/amd64/23.0/desktop" :
+                                   "default/linux/amd64/23.0/desktop/systemd";
+    return (console || hyprland || plasma || gnome || lightdm_x11 || lxqt) &&
+           member_is(configuration, "profile", profile) &&
            member_is(configuration, "bootloader", "grub") &&
            (member_is(configuration, "kernel", "gentoo-kernel") ||
             member_is(configuration, "kernel", "gentoo-kernel-bin")) &&
@@ -327,7 +362,8 @@ static gboolean material_path_valid(struct json_object *tree)
            !g_str_has_suffix(path, "/.") && !g_str_has_suffix(path, "/..");
 }
 
-static gboolean artifacts_verified(struct json_object *artifacts, const PreparedFacts *facts)
+static gboolean artifacts_verified(struct json_object *artifacts, struct json_object *configuration,
+                                   const PreparedFacts *facts)
 {
     const char *const kinds[] = {"stage3", "system_tree", NULL};
     const char *const stage3_fields[] = {"sha256", "size_bytes", "filename", "sha512", "signer", NULL};
@@ -337,11 +373,14 @@ static gboolean artifacts_verified(struct json_object *artifacts, const Prepared
     guint64 stage3_bytes = positive_member(stage3, "size_bytes");
     guint64 tree_bytes = positive_member(tree, "size_bytes");
     guint64 installed_bytes = positive_member(tree, "installed_bytes");
+    gboolean openrc = member_is(configuration, "init", "openrc");
+    const char *stage3_pattern = openrc ? "\\Astage3-amd64-desktop-openrc-[0-9]{8}T[0-9]{6}Z\\.tar\\.xz\\z" :
+                                        "\\Astage3-amd64-desktop-systemd-[0-9]{8}T[0-9]{6}Z\\.tar\\.xz\\z";
 
     return fields_allowed(artifacts, kinds) && fields_allowed(stage3, stage3_fields) &&
            fields_allowed(tree, tree_fields) && material_path_valid(tree) &&
            stage3_bytes && tree_bytes && installed_bytes &&
-           member_matches(stage3, "filename", "\\Astage3-amd64-desktop-systemd-[0-9]{8}T[0-9]{6}Z\\.tar\\.xz\\z") &&
+           member_matches(stage3, "filename", stage3_pattern) &&
            lowercase_hex(string_member(stage3, "sha512"), 128) &&
            member_is(stage3, "signer", "13EBBDBEDE7A12775DFDB1BABB572E0E2D182910") &&
            stage3_bytes == facts->verified_stage3_size_bytes &&
@@ -435,7 +474,7 @@ static gboolean read_hyprland_exceptions(struct json_object *exceptions, GHashTa
 static gboolean closure_ready(struct json_object *configuration, struct json_object *resolution,
                               const PreparedFacts *facts, GError **error)
 {
-    const char *const fields[] = {"repository_revision", "manifest_sha256", "exceptions", "packages",
+    const char *const fields[] = {"repository_revision", "manifest_sha256", "exceptions", "packages", "patches",
                                   "overlay_revision", "overlay_sha256", NULL};
     const char *revision = string_member(resolution, "repository_revision");
     const char *manifest = string_member(resolution, "manifest_sha256");
@@ -443,6 +482,17 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     struct json_object *exceptions = member(resolution, "exceptions");
     const char *mode = string_member(configuration, "package_mode");
     gboolean hyprland = member_is(configuration, "desktop_profile", "hyprland");
+    gboolean plasma = member_is(configuration, "desktop_profile", "plasma");
+    gboolean gnome = member_is(configuration, "desktop_profile", "gnome");
+    gboolean xfce = member_is(configuration, "desktop_profile", "xfce");
+    gboolean lxqt = member_is(configuration, "desktop_profile", "lxqt");
+    gboolean mate = member_is(configuration, "desktop_profile", "mate");
+    gboolean cinnamon = member_is(configuration, "desktop_profile", "cinnamon");
+    gboolean i3 = member_is(configuration, "desktop_profile", "i3");
+    gboolean openrc = member_is(configuration, "init", "openrc");
+    gboolean lightdm_x11 = xfce || mate || cinnamon || i3;
+    gboolean online_desktop = plasma || gnome || lxqt || lightdm_x11;
+    gboolean requires_pipewire_bell_patch = plasma || lxqt;
     g_autoptr(GHashTable) accepted = g_hash_table_new(g_str_hash, g_str_equal);
 
     if (!fields_allowed(resolution, fields) || !lowercase_hex(revision, 40) ||
@@ -466,7 +516,102 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     } else if (json_object_array_length(exceptions) ||
                json_object_object_get_ex(resolution, "overlay_revision", NULL) ||
                json_object_object_get_ex(resolution, "overlay_sha256", NULL)) {
-        return reject(error, PREPARED_POLICY, "The console reference does not allow package exceptions or overlays.");
+        return reject(error, PREPARED_POLICY, "This reference does not allow package exceptions or overlays.");
+    }
+    if (requires_pipewire_bell_patch) {
+        const char *const patch_fields[] = {"atom", "revision", "sha256", NULL};
+        struct json_object *patches = member(resolution, "patches");
+        struct json_object *patch = json_object_is_type(patches, json_type_array) &&
+                                    json_object_array_length(patches) == 1 ?
+                                    json_object_array_get_idx(patches, 0) : NULL;
+        if (!fields_allowed(patch, patch_fields) ||
+            !member_is(patch, "atom", "=media-video/pipewire-1.6.9") ||
+            !member_is(patch, "revision", "dc117ab7ea0711334b5fe4c3f7db409b3a962985") ||
+            !member_is(patch, "sha256", "47716e4142d428106f3cef4f3b4641a51dd71b2bd9ca21dd5882c0566968c0f3"))
+            return reject(error, PREPARED_POLICY, "This desktop requires the reviewed PipeWire X11 logout patch.");
+    } else if (json_object_object_get_ex(resolution, "patches", NULL)) {
+        return reject(error, PREPARED_POLICY, "This reference does not declare any package patches.");
+    }
+    if (openrc) {
+        g_hash_table_add(accepted, "=net-misc/dhcpcd-10.5.2");
+        g_hash_table_add(accepted, "=sys-kernel/installkernel-68-r1");
+    }
+    if (plasma) {
+        const char *const plasma_packages[] = {
+            "=gui-apps/sddm-0.21.0_p20260819-r1", "=kde-apps/dolphin-26.08.3", "=kde-plasma/kscreenlocker-6.7.6",
+            "=kde-plasma/kwin-6.7.6-r1", "=kde-plasma/plasma-meta-6.7.6", "=kde-plasma/plasma-workspace-6.7.6-r1",
+            "=kde-plasma/polkit-kde-agent-6.7.6", "=kde-plasma/xdg-desktop-portal-kde-6.7.6",
+            "=media-video/pipewire-1.6.9", "=media-video/wireplumber-0.5.18",
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(plasma_packages); ++i)
+            g_hash_table_add(accepted, (gpointer)plasma_packages[i]);
+    }
+    if (gnome) {
+        const char *const gnome_packages[] = {
+            "=gnome-base/gdm-50.3-r2", "=gnome-base/gnome-48.0", "=gnome-base/gnome-session-50.1",
+            "=gnome-base/gnome-shell-50.6", "=gnome-base/nautilus-49.6-r2", "=media-video/pipewire-1.6.9",
+            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gnome-50.0", "=x11-wm/mutter-50.6",
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(gnome_packages); ++i)
+            g_hash_table_add(accepted, (gpointer)gnome_packages[i]);
+    }
+    if (xfce) {
+        const char *const xfce_packages[] = {
+            "=gnome-extra/polkit-gnome-0.105-r2", "=media-video/pipewire-1.6.9", "=media-video/wireplumber-0.5.18",
+            "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26", "=x11-misc/lightdm-1.32.0-r5",
+            "=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "=xfce-base/xfce4-meta-4.20", "=xfce-base/xfce4-session-4.20.4",
+            "=xfce-base/xfwm4-4.20.0", "=xfce-extra/xfce4-screensaver-4.20.2",
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(xfce_packages); ++i)
+            g_hash_table_add(accepted, (gpointer)xfce_packages[i]);
+    }
+    if (lxqt) {
+        const char *const lxqt_packages[] = {
+            "=lxqt-base/lxqt-panel-2.4.1-r2", "=gnome-extra/nm-applet-1.36.0",
+            "=gui-apps/sddm-0.21.0_p20260819-r1", "=gui-libs/xdg-desktop-portal-lxqt-1.4.0", "=lxqt-base/lxqt-meta-2.4.0",
+            "=lxqt-base/lxqt-policykit-2.4.0", "=lxqt-base/lxqt-session-2.4.0", "=media-video/pipewire-1.6.9",
+            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
+            "=x11-misc/pcmanfm-qt-2.4.1", "=x11-misc/xscreensaver-6.12-r2", "=x11-terms/qterminal-2.4.0",
+            "=x11-wm/openbox-3.6.1-r11",
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(lxqt_packages); ++i)
+            g_hash_table_add(accepted, (gpointer)lxqt_packages[i]);
+    }
+    if (mate) {
+        const char *const mate_packages[] = {
+            "=gnome-extra/nm-applet-1.36.0",
+            "=mate-base/caja-1.28.0-r3", "=mate-base/mate-1.28.0", "=mate-base/mate-session-manager-1.28.0-r1",
+            "=mate-extra/mate-polkit-1.28.1-r2", "=mate-extra/mate-screensaver-1.28.0", "=media-video/pipewire-1.6.9",
+            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
+            "=x11-misc/lightdm-1.32.0-r5", "=x11-misc/lightdm-gtk-greeter-2.0.9-r1",
+            "=x11-terms/mate-terminal-1.28.1", "=x11-wm/marco-1.28.1-r2",
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(mate_packages); ++i)
+            g_hash_table_add(accepted, (gpointer)mate_packages[i]);
+    }
+    if (cinnamon) {
+        const char *const cinnamon_packages[] = {
+            "=gnome-extra/cinnamon-6.6.9", "=gnome-extra/cinnamon-screensaver-6.6.1",
+            "=gnome-extra/cinnamon-session-6.6.4", "=gnome-extra/nemo-6.6.4", "=media-video/pipewire-1.6.9",
+            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gtk-1.15.3",
+            "=sys-apps/xdg-desktop-portal-xapp-1.1.3", "=x11-base/xorg-server-21.1.26",
+            "=x11-misc/lightdm-1.32.0-r5", "=x11-misc/lightdm-gtk-greeter-2.0.9-r1",
+            "=x11-terms/gnome-terminal-3.58.0", "=x11-wm/muffin-6.6.3",
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(cinnamon_packages); ++i)
+            g_hash_table_add(accepted, (gpointer)cinnamon_packages[i]);
+    }
+    if (i3) {
+        const char *const i3_packages[] = {
+            "=gnome-extra/nm-applet-1.36.0", "=gnome-extra/polkit-gnome-0.105-r2",
+            "=media-video/pipewire-1.6.9", "=media-video/wireplumber-0.5.18",
+            "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
+            "=x11-misc/dmenu-5.4", "=x11-misc/i3lock-2.16", "=x11-misc/i3status-2.15",
+            "=x11-misc/lightdm-1.32.0-r5", "=x11-misc/lightdm-gtk-greeter-2.0.9-r1",
+            "=x11-terms/xfce4-terminal-1.2.0-r1", "=x11-wm/i3-4.25.1", "=xfce-base/thunar-4.20.10",
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(i3_packages); ++i)
+            g_hash_table_add(accepted, (gpointer)i3_packages[i]);
     }
 
     g_autoptr(GRegex) atom_pattern = g_regex_new(
@@ -478,6 +623,7 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     const char *previous = NULL;
     gboolean vmsvga_mesa = FALSE;
     gboolean vmsvga_polkit_agent = FALSE;
+    gboolean openrc_package = FALSE;
     const char *const entry_fields[] = {"atom", "source", "use", "repository", NULL};
 
     for (gsize i = 0; i < json_object_array_length(packages); ++i) {
@@ -500,6 +646,11 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
                          !g_hash_table_contains(accepted, atom))) ||
             (has_repository && !member_is(entry, "repository", overlay ? "hyproverlay" : "gentoo")))
             return reject(error, PREPARED_POLICY, "The package repository is outside the verified profile.");
+        if (openrc && g_str_has_prefix(atom, "=sys-apps/openrc-"))
+            openrc_package = TRUE;
+        if (openrc && g_str_equal(atom, "=sys-kernel/installkernel-68-r1") &&
+            (!use_has_flag(use, "dracut") || use_has_flag(use, "systemd")))
+            return reject(error, PREPARED_POLICY, "The initramfs installer must match the OpenRC profile.");
         if (hyprland && g_str_equal(atom, "=gui-wm/hyprland-0.57.2::hyproverlay") &&
             (!use_has_flag(use, "systemd") || !use_has_flag(use, "uwsm") ||
              !use_has_flag(use, "guiutils") || !use_has_flag(use, "lua_single_target_lua5-4") ||
@@ -510,6 +661,64 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
             vmsvga_mesa = TRUE;
         if (hyprland && g_str_equal(atom, "=gnome-extra/polkit-gnome-0.105-r2::gentoo"))
             vmsvga_polkit_agent = TRUE;
+        if (plasma && g_str_equal(atom, "=kde-plasma/kwin-6.7.6-r1") &&
+            (!use_has_flag(use, "systemd") || !use_has_flag(use, "screencast") || !use_has_flag(use, "lock")))
+            return reject(error, PREPARED_POLICY, "KWin lacks the planned systemd session, lock or screencast support.");
+        if (gnome && g_str_equal(atom, "=gnome-base/gdm-50.3-r2") && !use_has_flag(use, "systemd"))
+            return reject(error, PREPARED_POLICY, "GDM lacks the planned systemd session support.");
+        if (gnome && g_str_equal(atom, "=gnome-base/gnome-shell-50.6") &&
+            (!use_has_flag(use, "systemd") || !use_has_flag(use, "pipewire") || !use_has_flag(use, "networkmanager")))
+            return reject(error, PREPARED_POLICY, "GNOME Shell lacks the planned systemd, PipeWire or NetworkManager support.");
+        if (gnome && g_str_equal(atom, "=x11-wm/mutter-50.6") &&
+            (!use_has_flag(use, "systemd") || !use_has_flag(use, "screencast")))
+            return reject(error, PREPARED_POLICY, "Mutter lacks the planned systemd session or screencast support.");
+        if (gnome && g_str_equal(atom, "=sys-apps/xdg-desktop-portal-gnome-50.0") && !use_has_flag(use, "wayland"))
+            return reject(error, PREPARED_POLICY, "The GNOME portal lacks the planned Wayland support.");
+        if (lightdm_x11 && g_str_equal(atom, "=x11-misc/lightdm-1.32.0-r5") &&
+            (!use_has_flag(use, "X") || !use_has_flag(use, "non-root") || !use_has_flag(use, "systemd")))
+            return reject(error, PREPARED_POLICY, "LightDM lacks the required X11, unprivileged greeter or systemd support.");
+        if (xfce && g_str_equal(atom, "=xfce-base/xfce4-session-4.20.4") &&
+            (!use_has_flag(use, "X") || !use_has_flag(use, "policykit") || !use_has_flag(use, "xscreensaver")))
+            return reject(error, PREPARED_POLICY, "The Xfce session lacks X11, polkit or screen locking support.");
+        if (xfce && g_str_equal(atom, "=xfce-extra/xfce4-screensaver-4.20.2") &&
+            (!use_has_flag(use, "X") || !use_has_flag(use, "locking") ||
+             !use_has_flag(use, "pam") || !use_has_flag(use, "systemd")))
+            return reject(error, PREPARED_POLICY, "The Xfce screen locker lacks X11, PAM authentication or systemd support.");
+        if (lxqt && g_str_equal(atom, "=lxqt-base/lxqt-meta-2.4.0") &&
+            (!use_has_flag(use, "policykit") || !use_has_flag(use, "sddm") ||
+             !use_has_flag(use, "powermanagement") ||
+             use_has_flag(use, "wayland") || use_has_flag(use, "window-manager")))
+            return reject(error, PREPARED_POLICY, "LXQt lacks the planned X11, Openbox, power, SDDM or polkit configuration.");
+        if (lxqt && g_str_equal(atom, "=lxqt-base/lxqt-panel-2.4.1-r2") &&
+            (!use_has_flag(use, "tray") || !use_has_flag(use, "statusnotifier") ||
+             !use_has_flag(use, "pulseaudio") || !use_has_flag(use, "volume")))
+            return reject(error, PREPARED_POLICY, "The LXQt panel lacks the network tray or volume controls.");
+        if (lxqt && g_str_equal(atom, "=x11-misc/xscreensaver-6.12-r2") &&
+            (!use_has_flag(use, "X") || !use_has_flag(use, "locking") ||
+             !use_has_flag(use, "pam") || !use_has_flag(use, "systemd")))
+            return reject(error, PREPARED_POLICY, "XScreenSaver lacks X11, PAM authentication or systemd support.");
+        if (mate && g_str_equal(atom, "=mate-base/mate-session-manager-1.28.0-r1") && !use_has_flag(use, "systemd"))
+            return reject(error, PREPARED_POLICY, "The MATE session lacks the planned systemd session support.");
+        if (mate && g_str_equal(atom, "=mate-extra/mate-screensaver-1.28.0") &&
+            (!use_has_flag(use, "X") || !use_has_flag(use, "pam") || !use_has_flag(use, "systemd")))
+            return reject(error, PREPARED_POLICY, "The MATE screen locker lacks X11, PAM authentication or systemd support.");
+        if (cinnamon && g_str_equal(atom, "=gnome-extra/cinnamon-6.6.9") &&
+            (!use_has_flag(use, "networkmanager") || use_has_flag(use, "wayland")))
+            return reject(error, PREPARED_POLICY, "Cinnamon lacks the planned X11 and internal NetworkManager configuration.");
+        if (cinnamon && (g_str_equal(atom, "=gnome-extra/cinnamon-session-6.6.4") ||
+                         g_str_equal(atom, "=gnome-extra/cinnamon-screensaver-6.6.1") ||
+                         g_str_equal(atom, "=x11-wm/muffin-6.6.3")) && !use_has_flag(use, "systemd"))
+            return reject(error, PREPARED_POLICY, "The Cinnamon session lacks the planned systemd session support.");
+        if (i3 && g_str_equal(atom, "=xfce-base/thunar-4.20.10") && use_has_flag(use, "trash-panel-plugin"))
+            return reject(error, PREPARED_POLICY, "Thunar must use the i3 preset without the Xfce panel plugin.");
+        if ((lightdm_x11 || lxqt) && g_str_equal(atom, "=sys-apps/xdg-desktop-portal-gtk-1.15.3") && !use_has_flag(use, "X"))
+            return reject(error, PREPARED_POLICY, "The GTK portal lacks the planned X11 support.");
+        if (online_desktop && g_str_equal(atom, "=media-video/pipewire-1.6.9") &&
+            (!use_has_flag(use, "systemd") || !use_has_flag(use, "sound-server")))
+            return reject(error, PREPARED_POLICY, "PipeWire lacks the planned systemd sound server support.");
+        if (requires_pipewire_bell_patch && g_str_equal(atom, "=media-video/pipewire-1.6.9") &&
+            (!g_str_equal(source, "source") || !use_has_flag(use, "X")))
+            return reject(error, PREPARED_POLICY, "This desktop requires the patched PipeWire build with X11 support.");
         g_hash_table_remove(accepted, atom);
 
         g_autofree char *row = g_strdup_printf("%s\t%s\t%s\n", atom, source, use);
@@ -517,8 +726,12 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         previous = atom;
     }
 
+    if (openrc && (!openrc_package || g_hash_table_size(accepted)))
+        return reject(error, PREPARED_POLICY, "The OpenRC closure needs OpenRC, dhcpcd and the matching installkernel.");
     if (g_hash_table_size(accepted))
-        return reject(error, PREPARED_POLICY, "An exception does not correspond to a package in the verified closure.");
+        return reject(error, PREPARED_POLICY, online_desktop ?
+                      "The verified closure is missing packages needed by the desktop session." :
+                      "An exception does not correspond to a package in the verified closure.");
     if (hyprland && !vmsvga_mesa)
         return reject(error, PREPARED_POLICY, "The package closure does not provide Mesa for VMSVGA and Wayland.");
     if (hyprland && !vmsvga_polkit_agent)
@@ -573,7 +786,7 @@ gboolean prepared_plan_check(const char *payload, gsize length, const PreparedFa
         reject(error, PREPARED_UNSAFE_RUNTIME, problem);
     else if (!target_is_current(member(root, "target"), facts))
         reject(error, PREPARED_CHANGED_TARGET, "The target is weakly identified or differs from the current snapshot.");
-    else if (!artifacts_verified(member(root, "artifacts"), facts))
+    else if (!artifacts_verified(member(root, "artifacts"), configuration, facts))
         reject(error, PREPARED_ARTIFACTS, "The authenticated stage3 or prepared system tree is missing or differs.");
     else if (!resources_available(member(root, "storage"), facts))
         reject(error, PREPARED_RESOURCES, "The target disk, workspace, or memory is too small for this plan.");

@@ -3,9 +3,12 @@
 
 import gzip
 from io import BytesIO
+import json
 import lzma
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -13,10 +16,184 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/minimal-runtime"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import assemble
 
 
 class MinimalRuntimeTests(unittest.TestCase):
+    def test_staged_reference_can_render_hyprland_before_an_installation(self):
+        repository = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            package = root / "package"
+            tools = package / "tools"
+            tools.mkdir(parents=True)
+            for name in assemble.WORKER_TOOLS:
+                shutil.copyfile(repository / "tools" / name, tools / name)
+            shutil.copyfile(repository / "VERSION", package / "VERSION")
+            shutil.copyfile(repository / "tools/prepare-reference.py", tools / "prepare-reference.py")
+            keyring = Path("data/bootstrap/gentoo-weekly.gpg")
+            patch_file = Path("data/patches/pipewire/x11-bell-idempotent.patch")
+            patch_license = patch_file.with_name("COPYING")
+            for path in (keyring, patch_file, patch_license):
+                (package / path.parent).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(repository / path, package / path)
+            (tools / "prepared-gate").touch()
+            (root / assemble.STAGE / "gui").mkdir(parents=True)
+            assemble.stage_reference(root, package, "/dev/disk/by-id/ata-test", "test-uuid", prepare_console=True)
+            staged = root / assemble.STAGE / "gui/reference/tools"
+            self.assertTrue((staged / "prepare-reference.py").is_file())
+            self.assertEqual((staged.parent / keyring).read_bytes(), (repository / keyring).read_bytes())
+            self.assertEqual((staged.parent / patch_file).read_bytes(), (repository / patch_file).read_bytes())
+            self.assertEqual((staged.parent / patch_license).read_bytes(), (repository / patch_license).read_bytes())
+            check = [sys.executable, "-EsB", "-c",
+                     "import runpy; runpy.run_path('install-reference.py')['check_desktop_adapter']('hyprland')"]
+            result = subprocess.run(check, cwd=staged, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            (staged / "render-hyprland.py").unlink()
+            result = subprocess.run(check, cwd=staged, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("The Hyprland session adapter is incomplete or invalid", result.stderr)
+
+    def test_reference_refuses_a_kernel_without_a_working_efi_filesystem(self):
+        script = Path(__file__).resolve().parents[1] / "tools/minimal-reference.py"
+        module = runpy.run_path(str(script))
+        check = module["check_runtime_filesystems"]
+
+        def fail_mount(image, options, prefix):
+            self.assertEqual(image.name, "esp.img")
+            self.assertEqual(image.stat().st_size, 64 * 1024**2)
+            self.assertEqual(options, "loop,ro,nosuid,nodev,noexec")
+            raise subprocess.CalledProcessError(32, "mount")
+
+        create_directory = tempfile.TemporaryDirectory
+        with patch.object(tempfile, "TemporaryDirectory", side_effect=lambda **_: create_directory()), \
+             patch.dict(check.__globals__, {"run": lambda *args, **kwargs: None, "private_mount": fail_mount}):
+            with self.assertRaisesRegex(module["Refusal"], "FAT32 EFI filesystem; no write was attempted"):
+                check()
+
+    def test_reference_admits_only_the_separate_virtual_target_and_workspace(self):
+        script = Path(__file__).resolve().parents[1] / "tools/minimal-reference.py"
+        module = runpy.run_path(str(script))
+        check_disks = module["reference_disks"]
+        workspace_uuid = "12345678-abcd-1234-abcd-000000000000"
+        attached = [{"path": f"/dev/{name}", "type": "disk", "model": "VBOX HARDDISK"}
+                    for name in ("sda", "sdb")]
+        attached.append({"path": "/dev/sr0", "type": "rom", "model": "VBOX CD-ROM"})
+        volumes = [{"path": "/dev/sdb1", "type": "part", "uuid": workspace_uuid, "label": None}]
+
+        def commands(*args, **kwargs):
+            if "PKNAME" in args:
+                stdout = "sdb\n"
+            elif "--json" in args:
+                stdout = json.dumps({"blockdevices": volumes if "--list" in args else attached})
+            else:
+                stdout = "ext4" if "TYPE" in args else workspace_uuid
+            return SimpleNamespace(stdout=stdout)
+
+        with patch.object(Path, "is_symlink", return_value=True), \
+             patch.object(Path, "resolve", return_value=Path("/dev/sdb1")), \
+             patch.dict(check_disks.__globals__, {"run": commands,
+                        "stable_device": lambda _: Path("/dev/sda")}):
+            self.assertEqual(check_disks("/dev/disk/by-id/ata-test", workspace_uuid), (Path("/dev/sdb1"), workspace_uuid))
+            attached.append({"path": "/dev/sdc", "type": "disk", "model": "VBOX HARDDISK"})
+            with self.assertRaisesRegex(module["Refusal"], "two designated"):
+                check_disks("/dev/disk/by-id/ata-test", workspace_uuid)
+
+    def test_auto_workspace_requires_a_unique_marked_ext4_on_the_other_disk(self):
+        script = Path(__file__).resolve().parents[1] / "tools/minimal-reference.py"
+        module = runpy.run_path(str(script))
+        check_disks = module["reference_disks"]
+        workspace_uuid = "12345678-abcd-1234-abcd-000000000000"
+        labeled = [{"path": "/dev/sdb1", "type": "part", "label": "GENTUIX_WORK", "uuid": workspace_uuid}]
+        attached = [{"path": f"/dev/{name}", "type": "disk", "model": "VBOX HARDDISK"}
+                    for name in ("sda", "sdb")]
+        tags = {"LABEL": "GENTUIX_WORK", "TYPE": "ext4", "UUID": workspace_uuid}
+
+        def commands(*args, **kwargs):
+            if "PKNAME" in args:
+                stdout = "sda\n" if args[-1] == "/dev/sda1" else "sdb\n"
+            else:
+                entries = labeled if "--list" in args else attached
+                stdout = json.dumps({"blockdevices": entries})
+            return SimpleNamespace(stdout=stdout)
+
+        with patch.object(Path, "is_symlink", return_value=True), \
+             patch.object(Path, "resolve", return_value=Path("/dev/sdb1")), \
+             patch.dict(check_disks.__globals__, {"run": commands,
+                        "stable_device": lambda _: Path("/dev/sda"),
+                        "workspace_tag": lambda _, key: tags[key]}):
+            self.assertEqual(check_disks("/dev/disk/by-id/ata-test", "auto"), (Path("/dev/sdb1"), workspace_uuid))
+            tags["TYPE"] = "vfat"
+            with self.assertRaisesRegex(module["Refusal"], "requested ext4"):
+                check_disks("/dev/disk/by-id/ata-test", "auto")
+            tags["TYPE"] = "ext4"
+            labeled.append({"path": "/dev/sda1", "type": "part", "label": "GENTUIX_WORK", "uuid": None})
+            with self.assertRaisesRegex(module["Refusal"], "exactly one"):
+                check_disks("/dev/disk/by-id/ata-test", "auto")
+            labeled.pop(0)
+            with self.assertRaisesRegex(module["Refusal"], "separate virtual disks"):
+                check_disks("/dev/disk/by-id/ata-test", "auto")
+
+    def test_workspace_uuid_must_be_unique_even_if_the_udev_link_and_label_match(self):
+        module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools/minimal-reference.py"))
+        check_disks = module["reference_disks"]
+        workspace_uuid = "12345678-abcd-1234-abcd-000000000000"
+        target = "/dev/disk/by-id/ata-test"
+        attached = [{"path": f"/dev/{name}", "type": "disk", "model": "VBOX HARDDISK"}
+                    for name in ("sda", "sdb")]
+        work = {"path": "/dev/sdb", "type": "disk", "label": "GENTUIX_WORK", "uuid": workspace_uuid}
+        clone = {"path": "/dev/sda1", "type": "part", "label": "OTHER", "uuid": workspace_uuid}
+        tags = {"LABEL": work["label"], "TYPE": "ext4", "UUID": workspace_uuid}
+        volumes = [work, clone]
+
+        def commands(*args, **kwargs):
+            if "PKNAME" in args:
+                return SimpleNamespace(stdout="")
+            if "--list" in args:
+                self.assertIn("UUID", args[-1].split(","))
+            return SimpleNamespace(stdout=json.dumps({"blockdevices": volumes if "--list" in args else attached}))
+
+        with patch.object(Path, "is_symlink", return_value=True), \
+             patch.object(Path, "resolve", return_value=Path("/dev/sdb")) as alias, \
+             patch.dict(check_disks.__globals__, {"run": commands, "stable_device": lambda _: Path("/dev/sda"),
+                                                  "workspace_tag": lambda _, key: tags[key]}):
+            for selection in ("auto", workspace_uuid):
+                with self.subTest(selection=selection):
+                    with self.assertRaisesRegex(module["Refusal"], "exactly one disk or partition"):
+                        check_disks(target, selection)
+                    volumes.pop()
+                    work["uuid"] = None
+                    with self.assertRaisesRegex(module["Refusal"], "exactly one disk or partition"):
+                        check_disks(target, selection)
+                    work["uuid"] = workspace_uuid
+                    self.assertEqual(check_disks(target, selection), (Path("/dev/sdb"), workspace_uuid))
+                    volumes.append(clone)
+            volumes.pop()
+            alias.return_value = Path("/dev/sda1")
+            with self.assertRaisesRegex(module["Refusal"], "UUID link"):
+                check_disks(target, "auto")
+            alias.side_effect = [Path("/dev/sdb"), Path("/dev/sda1")]
+            with self.assertRaisesRegex(module["Refusal"], "UUID link"):
+                check_disks(target, workspace_uuid)
+            del work["uuid"]
+            with self.assertRaisesRegex(module["Refusal"], "inventory is incomplete"):
+                check_disks(target, workspace_uuid)
+
+    def test_workspace_change_during_efi_probe_prevents_mount(self):
+        module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools/minimal-reference.py"))
+        launch = module["launch_reference"]
+        uuid = "12345678-abcd-1234-abcd-000000000000"
+        settings = {"target": "/dev/disk/by-id/ata-test", "workspace_uuid": uuid}
+        with patch.object(Path, "read_text", return_value=json.dumps(settings)), \
+             patch.dict(launch.__globals__, {"protected_path": lambda _: None,
+                                             "preflight": lambda *_: (Path("/dev/sdb1"), uuid),
+                                             "check_runtime_filesystems": lambda: None,
+                                             "reference_disks": lambda *_: (Path("/dev/sdb2"), uuid),
+                                             "private_mount": lambda *_: self.fail("unexpected mount")}):
+            with self.assertRaisesRegex(module["Refusal"], "device changed"):
+                launch()
+
     def test_refuses_a_mirror_that_ignores_range_without_reading_the_body(self):
         header = {"iso": "livegui-amd64-20261129T170102Z.iso", "bytes": 20}
         with patch.object(assemble.http.client, "HTTPSConnection") as connection:

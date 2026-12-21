@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the pinned Gentoo console VM system in a dedicated scratch mount."""
+"""Prepare the selected Gentoo VM profile on a dedicated scratch mount."""
 
 import argparse
 import contextlib
@@ -16,19 +16,21 @@ import sys
 import tarfile
 import tempfile
 
-STAGE3 = "stage3-amd64-desktop-systemd-20261122T164601Z.tar.xz"
-RELEASE_SIGNER = "13EBBDBEDE7A12775DFDB1BABB572E0E2D182910"
-REVISION = "06950562eaa70c506f4058308c71f2f24010aba4"
-REPO_SHA256 = "5754cfef1898200cccc3623e0a33f602c884e54ca6c76d323993fc54c2dd5f79"
+from reference_profiles import (CONSOLE_PROFILE, I3_CONFIG_PATH, I3_SESSION_CONFIG, I3_SESSION_ENTRY, I3_SESSION_PATH,
+                                LXQT_OPENBOX_SHA256, LXQT_OPENBOX_STOCK, LXQT_OPENBOX_STOCK_SHA256,
+                                LXQT_OPENBOX_TEMPLATE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_NETWORK,
+                                OPENRC_CONSOLE_PROFILE, online_material,
+                                PIPEWIRE_BELL_ATOM, PIPEWIRE_BELL_DESKTOPS, PIPEWIRE_BELL_FILE,
+                                PIPEWIRE_BELL_PATCH_DIRS, PIPEWIRE_BELL_REVISION,
+                                PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET, PIPEWIRE_PACKAGE)
+from reference_sources import (KERNEL_ARTIFACT, KERNEL_ARTIFACT_SHA512, REPO as REVISION, OPENRC_STAGE, SYSTEMD_STAGE,
+                               Sources, acquire, repository_pin, verify_kernel, verify_repository, verify_stage)
+from reference_storage import Refusal, check_fixture, lock, mounts, protect_live, workspace_mount
+from reference_wizard import protected_path
+
 KERNEL_VERSION = "6.18.65"
 KERNEL_RELEASE = f"{KERNEL_VERSION}-gentoo-dist-bin"
 KERNEL_ATOM = f"=sys-kernel/gentoo-kernel-bin-{KERNEL_VERSION}"
-KERNEL_ARTIFACT = f"gentoo-kernel-{KERNEL_VERSION}-1.amd64.gpkg.tar"
-KERNEL_ARTIFACT_SIZE = 475852800
-KERNEL_ARTIFACT_SHA512 = (
-    "c727da2d55399b72c1f54a279258b06c98fb743169a02539316f65470cefed76152"
-    "bf08428817484be0e3ac16d8f2f623da5974d720f93301b0fb7817308ecf0"
-)
 BOOT_KERNEL = f"boot/vmlinuz-{KERNEL_RELEASE}"
 BOOT_INITRAMFS = f"boot/initramfs-{KERNEL_RELEASE}.img"
 GRUB_ATOM = "=sys-boot/grub-2.14-r5"
@@ -42,7 +44,7 @@ REVIEWED_EBUILDS = {
     "sec-keys/openpgp-keys-kernel-20250702::gentoo",
 }
 BINHOST = "https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64"
-PROFILE = "default/linux/amd64/23.0/desktop/systemd"
+PROFILE = CONSOLE_PROFILE
 WORKSPACE_MIN = 20 * 1024**3
 RAM_MIN = 1536 * 1024**2
 CHROOT_ENV = {
@@ -57,7 +59,7 @@ EMERGE_ARGS = (
 )
 
 
-class PreparationError(RuntimeError):
+class PreparationError(Refusal):
     """Preparation stopped without a completed result."""
 
 
@@ -76,15 +78,14 @@ def digest(path, algorithm="sha256"):
 
 def workspace_info(workspace):
     require(os.geteuid() == 0 and os.uname().machine == "x86_64", "Use a root shell in an x86-64 VM.")
-    require(os.path.ismount(workspace) and workspace != Path("/"), "Mount a dedicated scratch filesystem first.")
-    attrs = workspace.stat()
-    require(attrs.st_uid == 0 and attrs.st_mode & 0o022 == 0, "Scratch mount must be owned by root.")
-    require(attrs.st_dev != Path("/").stat().st_dev, "Scratch must be on a separate filesystem.")
-    mounts = subprocess.check_output(
-        ["findmnt", "--noheadings", "--output", "FSTYPE", "--mountpoint", workspace],
-        text=True, env=CHROOT_ENV,
-    ).strip()
-    require(mounts == "ext4", "This preparation path expects a dedicated ext4 scratch mount.")
+    check_fixture()
+    records = mounts()
+    protect_live(records)
+    workspace_mount(workspace, records)
+    protected_path(workspace)
+    require(workspace.stat().st_dev != Path("/").stat().st_dev, "Scratch must be on a separate filesystem.")
+    require(not os.statvfs(workspace).f_flag & os.ST_NOEXEC,
+            "The dedicated preparation filesystem must permit executing programs inside its stage3.")
     available = shutil.disk_usage(workspace).free
     ram_line = Path("/proc/meminfo").read_text(encoding="ascii").splitlines()[0].split()
     ram_bytes = int(ram_line[1]) * 1024
@@ -171,43 +172,6 @@ class Work:
                  "--numeric-owner", "--xattrs", "--xattrs-include=*", "--acls", "--same-permissions")
 
 
-def verify_sources(work, args):
-    for source in (args.stage3, args.digests, args.keyring, args.repo_archive, args.kernel_artifact):
-        check_regular(source)
-    require(args.stage3.name == STAGE3, f"Expected the pinned stage3 {STAGE3}.")
-    signed_payload = work.run_dir / "stage3-digests.txt"
-    gpg_home = work.run_dir / "gpg"
-    gpg_home.mkdir(mode=0o700)
-    status = work.run("gpg", "--homedir", gpg_home, "--no-autostart", "--batch", "--no-default-keyring",
-                      "--no-auto-key-retrieve", "--keyring", args.keyring, "--status-fd", "1",
-                      "--output", signed_payload, "--decrypt", args.digests, capture=True)
-    signatures = [line.split() for line in status.splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
-    require(any(fields[-1] == RELEASE_SIGNER or fields[2] == RELEASE_SIGNER for fields in signatures),
-            "DIGESTS lacks the pinned Gentoo Release Engineering signer.")
-    section = ""
-    candidates = []
-    for line in signed_payload.read_text(encoding="ascii").splitlines():
-        if line.startswith("#"):
-            section = line[1:].strip()
-        elif section == "SHA512 HASH":
-            fields = line.split()
-            if len(fields) == 2 and fields[1] == STAGE3:
-                candidates.append(fields[0])
-    require(len(candidates) == 1 and re.fullmatch("[0-9a-f]{128}", candidates[0]),
-            "Signed DIGESTS does not identify the pinned stage3 exactly once.")
-    require(digest(args.stage3, "sha512") == candidates[0], "Stage3 failed signed SHA512 verification.")
-    require(digest(args.repo_archive) == REPO_SHA256, "Portage archive failed pinned SHA256 verification.")
-    with tarfile.open(args.repo_archive, "r|*") as archive:
-        archive.next()
-        require(archive.pax_headers.get("comment") == REVISION, "Portage archive lacks the pinned Git revision.")
-    require(args.kernel_artifact.name == KERNEL_ARTIFACT and
-            args.kernel_artifact.stat().st_size == KERNEL_ARTIFACT_SIZE and
-            digest(args.kernel_artifact, "sha512") == KERNEL_ARTIFACT_SHA512,
-            "The upstream binary distribution kernel failed pinned size or SHA512 verification.")
-    return {"sha256": digest(args.stage3), "size_bytes": args.stage3.stat().st_size,
-            "filename": STAGE3, "sha512": candidates[0], "signer": RELEASE_SIGNER}
-
-
 def usefile(path, content):
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     if path.is_symlink():
@@ -216,12 +180,45 @@ def usefile(path, content):
     path.chmod(0o644)
 
 
-def configure_portage(work):
+def lxqt_openbox_config(stock):
+    """Keep the pinned Openbox defaults except the obsolete KDE launcher."""
+    require(hashlib.sha256(stock).hexdigest() == LXQT_OPENBOX_STOCK_SHA256,
+            "Unrecognized Openbox configuration. Review the LXQt Super+E binding before installing.")
+    for original, replacement in (
+            (b"<name>Konqueror</name>", b"<name>PCManFM-Qt</name>"),
+            (b"<command>kfmclient openProfile filemanagement</command>", b"<command>/usr/bin/pcmanfm-qt</command>")):
+        require(stock.count(original) == 1, "Missing or ambiguous LXQt file manager binding.")
+        stock = stock.replace(original, replacement)
+    return stock
+
+
+def seed_lxqt_openbox(root):
+    source = root / LXQT_OPENBOX_STOCK
+    dest = root / LXQT_OPENBOX_TEMPLATE
+    for directory in (root / "etc", root / "etc/xdg", source.parent, root / "etc/skel"):
+        require(not directory.is_symlink() and directory.is_dir(), "Invalid LXQt configuration directory.")
+    require(not source.is_symlink() and source.is_file(), "Missing regular Openbox configuration.")
+    with source.open("rb") as stream:
+        config = lxqt_openbox_config(stream.read(65537))
+    require(hashlib.sha256(config).hexdigest() == LXQT_OPENBOX_SHA256, "Unexpected LXQt template digest.")
+    for directory in (dest.parent.parent, dest.parent):
+        require(not directory.is_symlink(), "Invalid LXQt template directory.")
+        directory.mkdir(mode=0o700, exist_ok=True)
+    require(not dest.is_symlink() and not dest.exists(), "Refusing to overwrite an existing Openbox template.")
+    with dest.open("xb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(config)
+
+
+def configure_portage(work, desktop="none", *, init="systemd"):
     etc = work.root / "etc/portage"
     profile = etc / "make.profile"
     require(profile.is_symlink(), "Stage3 Portage profile is missing.")
     profile.unlink()
-    profile.symlink_to(f"../../var/db/repos/gentoo/profiles/{PROFILE}")
+    reference = ONLINE_DESKTOPS.get(desktop)
+    profile_path = (OPENRC_CONSOLE_PROFILE if init == "openrc" else
+                    reference.portage_profile if reference else PROFILE)
+    profile.symlink_to(f"../../var/db/repos/gentoo/profiles/{profile_path}")
     require(profile.is_dir(), "Pinned Portage profile directory is missing.")
     usefile(etc / "repos.conf/gentoo.conf",
             "[gentoo]\nlocation = /var/db/repos/gentoo\nauto-sync = no\n")
@@ -232,11 +229,29 @@ def configure_portage(work):
         conf.write('\nACCEPT_LICENSE="-* @FREE"\nACCEPT_KEYWORDS="-* amd64"\n'
                    'GRUB_PLATFORMS="efi-64 pc"\nMAKEOPTS="-j1"\nPKGDIR="/var/cache/binpkgs"\n'
                    'FEATURES="binpkg-request-signature"\n')
+        if reference:
+            conf.write('VIDEO_CARDS="vmware"\n')
+    if reference:
+        usefile(etc / f"package.use/gentuix-{desktop}", reference.use)
+    if desktop in PIPEWIRE_BELL_DESKTOPS:
+        patch = Path(__file__).resolve().parents[1] / "data/patches/pipewire" / PIPEWIRE_BELL_FILE
+        patch_bytes = patch.read_bytes()
+        require(hashlib.sha256(patch_bytes).hexdigest() == PIPEWIRE_BELL_SHA256,
+                "The pinned PipeWire X11 patch is missing or changed.")
+        target = work.root / PIPEWIRE_BELL_TARGET
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Portage applies user patches as an unprivileged user. The private
+        # preparation umask would otherwise cause it to skip this patch.
+        for directory in PIPEWIRE_BELL_PATCH_DIRS:
+            (work.root / directory).chmod(0o755)
+        target.write_bytes(patch_bytes)
+        target.chmod(0o644)
+    installkernel_init = "-systemd" if init == "openrc" else "systemd"
     usefile(etc / "package.use/gentoo-installer-reference",
             "sys-boot/grub fonts -sdl -truetype themes\n"
             f"{KERNEL_ATOM} -debug -generic-uki -secureboot -test verify-sig\n"
             "sys-kernel/dracut -asciidoctor -dracut-cpio -systemd\n"
-            "sys-kernel/installkernel dracut systemd -efistub -grub -refind -systemd-boot -ugrd -uki -ukify\n")
+            f"sys-kernel/installkernel dracut {installkernel_init} -efistub -grub -refind -systemd-boot -ugrd -uki -ukify\n")
     usefile(work.root / "etc/dracut.conf.d/90-gentoo-installer-reference.conf",
             'hostonly="no"\nhostonly_cmdline="no"\nearly_microcode="no"\n'
             'fw_dir="/var/empty"\nadd_drivers+=" ahci ext4 "\n')
@@ -256,18 +271,37 @@ def installed_packages(root):
     return results
 
 
-def resolution_transactions(output):
+def resolution_transactions(output, desktop="none"):
+    reference = ONLINE_DESKTOPS.get(desktop)
     records = []
+    seen = set()
+    unreviewed = set()
     for line in output.splitlines():
-        row = re.match(r"^\[(binary|ebuild)\s+[^]]+\]\s+(\S+)", line)
+        row = re.match(r"^\[(binary|ebuild)\s+[^]]+\]\s+(\S+)(.*)$", line)
         if row is not None:
-            method, selection = row.groups()
-            require(method == "binary" or selection in REVIEWED_EBUILDS,
-                    f"Portage requires a source transaction outside the reviewed reference: {selection}.")
-            records.append((method, selection))
+            method, selection, details = row.groups()
+            cpv, _, repository = selection.partition("::")
+            require(repository == "gentoo" and "/" in cpv, f"Unexpected Portage origin: {selection}")
+            # With a separate ROOT, the same package may be a build dependency
+            # in / and a runtime dependency in the target.
+            target = re.match(r"\s+to\s+(/\S*)", details)
+            key = selection, target[1].rstrip("/") if target else ""
+            require(key not in seen, f"Duplicate Portage transaction: {selection}")
+            seen.add(key)
+            allowed_source = (reference and repository == "gentoo"
+                              and cpv.split(":", 1)[0] in reference.source_atoms)
+            if method == "ebuild" and selection not in REVIEWED_EBUILDS and not allowed_source:
+                unreviewed.add(selection)
+            # Portage omits the remote marker and changes the download size
+            # after --fetchonly. Keep the slot, build ID, USE and USE_EXPAND.
+            options = re.sub(r"(?:^|\s)[0-9.,]+\s+(?:B|KiB|MiB|GiB)\s*$", "", details)
+            records.append((method, selection, options.strip()))
         else:
+            require(not line.startswith(("[binary ", "[ebuild ")), "Malformed Portage transaction.")
             require(not line.startswith(("[blocks", "[uninstall")),
                     "Portage reports a package removal or blocker in the reference system.")
+    require(not unreviewed, "Portage requires source transactions outside the reviewed reference: " +
+            ", ".join(sorted(unreviewed)) + ".")
     require(records, "Portage did not report the reference package transactions.")
     return records
 
@@ -304,7 +338,7 @@ def reuse_binary_cache(work, previous_run):
     print(f"Seeded {used} binary cache files for Portage signature verification.", flush=True)
 
 
-def prepare_packages(work, kernel_source, baseline):
+def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="systemd", report):
     root = work.root
     distfiles = root / "var/cache/distfiles"
     distfiles.mkdir(parents=True, exist_ok=True)
@@ -317,20 +351,36 @@ def prepare_packages(work, kernel_source, baseline):
     previous = os.readlink(resolv) if resolv.is_symlink() else None
     previous_bytes = resolv.read_bytes() if resolv.is_file() and previous is None else None
     usefile(resolv, Path("/etc/resolv.conf").read_text(encoding="ascii"))
+    reference = ONLINE_DESKTOPS.get(desktop)
+    atoms = (*REFERENCE_PACKAGES, *reference.packages) if reference else REFERENCE_PACKAGES
+    if init == "openrc":
+        atoms += (OPENRC_CONSOLE_NETWORK,)
+    emerge = ("emerge", *EMERGE_ARGS)
+    if desktop in PIPEWIRE_BELL_DESKTOPS:
+        # Portage accepts package names or slots in --usepkg-exclude.
+        # The root atom separately pins the version that receives the patch.
+        emerge += ("--usepkg-exclude=" + PIPEWIRE_PACKAGE,)
     try:
         with work.runtime():
+            if desktop in PIPEWIRE_BELL_DESKTOPS:
+                work.chroot("runuser", "-u", "portage", "--", "test", "-r", "/" + PIPEWIRE_BELL_TARGET,
+                            offline=True)
             work.chroot("getuto")
-            online = work.chroot("emerge", *EMERGE_ARGS, "--usepkg=y", "--getbinpkg=y",
-                                 "--pretend", "--verbose", *REFERENCE_PACKAGES, capture=True)
-            expected = resolution_transactions(online)
-            work.chroot("emerge", *EMERGE_ARGS, "--usepkg=y", "--getbinpkg=y", "--fetchonly",
-                        *REFERENCE_PACKAGES)
-            cached = work.chroot("emerge", *EMERGE_ARGS, "--usepkg=y", "--getbinpkg=n",
-                                 "--pretend", "--verbose", *REFERENCE_PACKAGES, offline=True, capture=True)
-            require(sorted(resolution_transactions(cached)) == sorted(expected),
+            online = work.chroot(*emerge, "--usepkg=y", "--getbinpkg=y",
+                                 "--pretend", "--verbose", *atoms, capture=True)
+            expected = resolution_transactions(online, desktop)
+            report("fetch_packages")
+            work.chroot(*emerge, "--usepkg=y", "--getbinpkg=y", "--fetchonly",
+                        *atoms)
+            report("verify_packages")
+            cached = work.chroot(*emerge, "--usepkg=y", "--getbinpkg=n",
+                                 "--pretend", "--verbose", *atoms, offline=True, capture=True)
+            require(sorted(resolution_transactions(cached, desktop)) == sorted(expected),
                     "The plan changed after fetching. Review the resolution logs before a new preparation.")
-            work.chroot("emerge", *EMERGE_ARGS, "--usepkg=y", "--getbinpkg=n", *REFERENCE_PACKAGES,
+            report("merge_packages")
+            work.chroot(*emerge, "--usepkg=y", "--getbinpkg=n", *atoms,
                         offline=True)
+            report("build_initramfs")
             work.chroot("dracut", "--force", "--kver", KERNEL_RELEASE, "/" + BOOT_INITRAMFS, offline=True)
     finally:
         resolv.unlink()
@@ -340,10 +390,17 @@ def prepare_packages(work, kernel_source, baseline):
             resolv.write_bytes(previous_bytes)
             resolv.chmod(0o644)
 
-    return package_resolution(root, baseline)
+    resolution = package_resolution(root, baseline, repository_pin(desktop).revision)
+    if desktop in PIPEWIRE_BELL_DESKTOPS:
+        require(any(row["atom"] == PIPEWIRE_BELL_ATOM and row["source"] == "source"
+                    for row in resolution["packages"]),
+                "This desktop requires PipeWire rebuilt from source with the X11 logout fix.")
+        resolution["patches"] = [{"atom": PIPEWIRE_BELL_ATOM, "revision": PIPEWIRE_BELL_REVISION,
+                                  "sha256": PIPEWIRE_BELL_SHA256}]
+    return resolution
 
 
-def package_resolution(root, baseline):
+def package_resolution(root, baseline, revision=REVISION):
     installed = installed_packages(root)
     require(all(atom in installed for atom in REFERENCE_PACKAGES), "A required reference package was not merged.")
     packages = []
@@ -357,7 +414,7 @@ def package_resolution(root, baseline):
             source = "source"
         packages.append({"atom": atom, "source": source, "use": use})
     rows = "".join(f"{pkg['atom']}\t{pkg['source']}\t{pkg['use']}\n" for pkg in packages)
-    return {"repository_revision": REVISION, "manifest_sha256": hashlib.sha256(rows.encode("ascii")).hexdigest(),
+    return {"repository_revision": revision, "manifest_sha256": hashlib.sha256(rows.encode("ascii")).hexdigest(),
             "packages": packages, "exceptions": []}
 
 
@@ -396,8 +453,10 @@ def snapshot(work):
             f"Snapshot needs room for {installed_bytes} bytes of files plus 512 MiB. Available: {available} bytes.")
     partial.touch(mode=0o600, exist_ok=False)
     try:
+        # Portage initializes its own trust anchor on each installed system.
         work.run("tar", "--create", "--file", partial, "--directory", work.root, "--one-file-system",
                  "--numeric-owner", "--xattrs", "--xattrs-include=*", "--acls", "--sparse",
+                 "--exclude=./etc/portage/gnupg", "--exclude=./etc/portage/gnupg.getuto.tmp",
                  "--totals", "--use-compress-program=zstd -T2 -1", ".")
         work.run("zstd", "--test", "--", partial)
         with partial.open("rb") as stream:
@@ -435,50 +494,109 @@ def arguments(argv):
     parser.add_argument("--workspace", type=Path, required=True, help="mounted ext4 scratch disk in the VM")
     parser.add_argument("--binary-cache-from", type=Path,
                         help="private reference work directory on the same scratch mount")
-    for name in ("stage3", "digests", "keyring", "repo-archive", "kernel-artifact"):
-        parser.add_argument(f"--{name}", type=Path, required=True)
-    return parser.parse_args(argv)
+    parser.add_argument("--fetch-official", action="store_true", help="acquire and verify the pinned network sources")
+    parser.add_argument("--init-system", choices=("systemd", "openrc"), default="systemd")
+    for name in Sources._fields:
+        parser.add_argument(f"--{name.replace('_', '-')}", type=Path)
+    args = parser.parse_args(argv)
+    local = [getattr(args, name) for name in Sources._fields]
+    if args.fetch_official and any(local) or not args.fetch_official and not all(local):
+        parser.error("Choose --fetch-official or supply all five read-only source files.")
+    return args
+
+
+def build_prepared(workspace, sources, resources, report, *, binary_cache_from=None, desktop="none", init="systemd"):
+    name = online_material(desktop, init)
+    require(name is not None, "No automatic preparation is defined for this desktop and init.")
+    report("unpack_sources")
+    stage3 = verify_stage(sources.stage3, sources.digests, sources.keyring,
+                          stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
+    verify_repository(sources.repo_archive, repository_pin(desktop))
+    verify_kernel(sources.kernel_artifact)
+    isolate_mounts()
+    work = Work(workspace)
+    print(f"Preparation journal: {work.log}", flush=True)
+    work.unpack(sources.stage3, work.root)
+    work.root.chmod(0o755)
+    repository = work.root / "var/db/repos/gentoo"
+    repository.mkdir(parents=True, exist_ok=True)
+    repository.parent.chmod(0o755)
+    repository.chmod(0o755)
+    require(not any(repository.iterdir()), "Stage3 already contains an unpinned Portage repository.")
+    work.unpack(sources.repo_archive, repository)
+    configure_portage(work, desktop, init=init)
+    if binary_cache_from is not None:
+        reuse_binary_cache(work, binary_cache_from)
+    report("resolve_packages")
+    packages = prepare_packages(work, sources.kernel_artifact, installed_packages(work.root), desktop,
+                                init=init, report=report)
+    boot = prepare_boot(work)
+    if desktop == "lxqt":
+        seed_lxqt_openbox(work.root)
+    if desktop == "i3":
+        usefile(work.root / I3_CONFIG_PATH, I3_SESSION_CONFIG)
+        usefile(work.root / I3_SESSION_PATH, I3_SESSION_ENTRY)
+        work.chroot("i3", "-C", "-c", "/" + I3_CONFIG_PATH, offline=True)
+    reference = ONLINE_DESKTOPS.get(desktop)
+    required = OPENRC_CONSOLE_FILES if init == "openrc" else reference.session_files if reference else ()
+    if required:
+        missing = sorted(path for path in required if not (work.root / path).exists())
+        require(not missing, f"The prepared {desktop} session lacks: " + ", ".join(missing))
+    report("archive_system")
+    tree = snapshot(work)
+    result = {"schema_version": 1, "kernel_package": "gentoo-kernel-bin", "package_mode": "prefer_binary",
+              "stage3": stage3, "system_tree": tree, "boot": boot,
+              "dependency_resolution": packages, "resources": resources,
+              "journal": work.log.relative_to(workspace).as_posix(),
+              "kernel_artifact": {"filename": KERNEL_ARTIFACT, "sha512": KERNEL_ARTIFACT_SHA512}}
+    if reference:
+        result.update(desktop_profile=desktop, desktop_variant=reference.variant)
+    if init == "openrc":
+        result["init"] = init
+    publish(work, result, name)
+
+
+def require_new_manifest(workspace, desktop="none", *, init="systemd"):
+    name = online_material(desktop, init)
+    require(name is not None, "No automatic preparation is defined for this desktop and init.")
+    output = workspace / name
+    require(not output.exists() and not output.is_symlink(), f"Existing result must be moved first: {output}")
+
+
+def prepare_official(workspace, report, binary_cache_from=None, *, desktop="none", init="systemd"):
+    """Prepare an online reference while the caller owns the workspace lock."""
+    workspace_info(workspace)
+    require_new_manifest(workspace, desktop, init=init)
+    sources = acquire(workspace, report, desktop, stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
+    build_prepared(workspace, sources, workspace_info(workspace), report,
+                   binary_cache_from=binary_cache_from, desktop=desktop, init=init)
 
 
 def main(argv=None):
     os.umask(0o077)
     args = arguments(argv)
+
+    def report(stage):
+        print(stage, flush=True)
+
     try:
-        args.workspace = args.workspace.resolve(strict=True)
-        for name in ("stage3", "digests", "keyring", "repo_archive", "kernel_artifact"):
-            source = getattr(args, name).absolute()
-            check_regular(source)
-            require(os.statvfs(source).f_flag & os.ST_RDONLY, f"Source must be on a read-only mount: {source}")
-            setattr(args, name, source)
-        resources = workspace_info(args.workspace)
-        output = args.workspace / "prepared-reference.json"
-        require(not output.exists() and not output.is_symlink(), f"Existing result must be moved first: {output}")
-        isolate_mounts()
-        work = Work(args.workspace)
-        print(f"Preparation journal: {work.log}", flush=True)
-        stage3 = verify_sources(work, args)
-        work.unpack(args.stage3, work.root)
-        work.root.chmod(0o755)
-        repository = work.root / "var/db/repos/gentoo"
-        repository.mkdir(parents=True, exist_ok=True)
-        repository.parent.chmod(0o755)
-        repository.chmod(0o755)
-        require(not any(repository.iterdir()), "Stage3 already contains an unpinned Portage repository.")
-        work.unpack(args.repo_archive, repository)
-        configure_portage(work)
-        if args.binary_cache_from is not None:
-            reuse_binary_cache(work, args.binary_cache_from)
-        packages = prepare_packages(work, args.kernel_artifact, installed_packages(work.root))
-        boot = prepare_boot(work)
-        tree = snapshot(work)
-        result = {"schema_version": 1, "kernel_package": "gentoo-kernel-bin", "package_mode": "prefer_binary",
-                  "stage3": stage3, "system_tree": tree, "boot": boot,
-                  "dependency_resolution": packages, "resources": resources,
-                  "journal": work.log.relative_to(args.workspace).as_posix(),
-                  "kernel_artifact": {"filename": KERNEL_ARTIFACT, "sha512": KERNEL_ARTIFACT_SHA512}}
-        publish(work, result)
+        workspace = args.workspace.resolve(strict=True)
+        protected_path(workspace)
+        with contextlib.ExitStack() as locks:
+            resources = workspace_info(workspace)
+            lock(workspace / ".gentoo-installer-reference.lock", locks)
+            if args.fetch_official:
+                prepare_official(workspace, report, args.binary_cache_from, init=args.init_system)
+            else:
+                sources = Sources(*(getattr(args, name).absolute() for name in Sources._fields))
+                for source in sources:
+                    check_regular(source)
+                    require(os.statvfs(source).f_flag & os.ST_RDONLY, f"Source must be on a read-only mount: {source}")
+                require_new_manifest(workspace, init=args.init_system)
+                build_prepared(workspace, sources, resources, report, binary_cache_from=args.binary_cache_from,
+                               init=args.init_system)
         return 0
-    except (PreparationError, OSError, subprocess.SubprocessError, tarfile.TarError) as error:
+    except (Refusal, OSError, subprocess.SubprocessError, tarfile.TarError) as error:
         print(f"Preparation failed: {error}", file=sys.stderr, flush=True)
         return 1
 

@@ -12,7 +12,7 @@ import sys
 PLURAL_MESSAGES = ("nav.position", "review.errors")
 CATEGORIES = {"zero", "one", "two", "few", "many", "other"}
 FIELD = re.compile(r"\{([a-z_]+)\}")
-SUMMARY_FIELDS = ("account", "capacity", "disk", "hostname", "minimum")
+SUMMARY_FIELDS = ("account", "capacity", "desktop", "disk", "hostname", "minimum")
 
 
 def load(path):

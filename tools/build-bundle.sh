@@ -34,12 +34,15 @@ case "$kind" in
         install -m 644 data/profiles/*.ini "$base/data/profiles/"
         install -m 644 data/locales/*.ini "$base/data/locales/"
         install -m 644 data/bootstrap/gentoo-weekly.gpg data/bootstrap/livegui.iso.asc "$base/data/bootstrap/"
+        install -D -m 644 data/patches/pipewire/x11-bell-idempotent.patch \
+            "$base/data/patches/pipewire/x11-bell-idempotent.patch"
+        install -m 644 data/patches/pipewire/COPYING "$base/data/patches/pipewire/"
         install -m 755 build/prepared-gate tools/install-reference.py tools/prepare-reference.py \
             tools/prepare-hyprland.py tools/render-hyprland.py tools/resolve-hyprland.py \
             tools/hyprland-live-probe.sh tools/livegui-smoke.sh tools/make-test-disc.py \
             tools/release-signature.sh build/minimal-kexec-probe tools/minimal-boot-probe.sh tools/minimal-boot-compact.sh \
-            tools/minimal-inspect.sh "$base/tools/"
-        install -m 644 tools/reference_storage.py tools/reference_wizard.py tools/hyprland_session.py \
+            tools/minimal-inspect.sh tools/minimal-reference.py "$base/tools/"
+        install -m 644 tools/reference_storage.py tools/reference_wizard.py tools/reference_sources.py tools/reference_profiles.py tools/hyprland_session.py \
             tools/hyprland-share-picker.py tools/hyprland-audio-probe.py tools/hyprland-portal-probe.c "$base/tools/"
         if [ "$kind" = binary-minimal ]; then
             runtime=$3

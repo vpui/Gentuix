@@ -2,13 +2,11 @@
 """Prepare an approval document and install a staged Gentoo reference system in a VM."""
 
 import argparse
-import fcntl
 import getpass
 import hashlib
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import tarfile
@@ -16,10 +14,19 @@ import tempfile
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
+from runpy import run_path
 from uuid import uuid4
 
+from reference_profiles import (CONSOLE_PROFILE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_PROFILE,
+                                LXQT_OPENBOX_SHA256, LXQT_OPENBOX_TEMPLATE, online_material,
+                                PIPEWIRE_BELL_DESKTOPS, PIPEWIRE_BELL_PATCH_DIRS,
+                                PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET,
+                                POLKIT_ADMIN_RULE, POLKIT_ADMIN_RULE_PATH)
+from reference_sources import (
+    OPENRC_STAGE, SYSTEMD_STAGE, open_regular, repository_pin, verify_stage as check_stage, workspace_sources,
+)
 from reference_storage import (
-    GIB, MIB, SAFE_ENV, Refusal, assert_same, check_fixture, identity,
+    GIB, MIB, SAFE_ENV, Refusal, assert_same, check_fixture, identity, lock,
     mounts, open_partition, read, run, sys_block, workspace_mount,
 )
 from reference_wizard import (
@@ -28,14 +35,6 @@ from reference_wizard import (
 
 
 VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
-STAGE = "stage3-amd64-desktop-systemd-20261122T164601Z.tar.xz"
-STAGE_SHA512 = (
-    "a83a4a5b5f46b73655848931d19891579e37bbe85792e38a52e69d8f9b7205938356"
-    "a5cec5157feef16bcda07560847c4f2e0319d342925b41e8499de148b955"
-)
-REPO = "06950562eaa70c506f4058308c71f2f24010aba4"
-RELEASE_KEY = "13EBBDBEDE7A12775DFDB1BABB572E0E2D182910"
-PROFILE = "default/linux/amd64/23.0/desktop/systemd"
 HYPRLAND_VARIANT = "sddm-uwsm-vmsvga"
 ESP = 512 * MIB
 SCHEDULE = (
@@ -61,15 +60,6 @@ def read_json(payload):
 
 def json_bytes(document):
     return (json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
-
-
-def open_regular(path, *, trusted=True):
-    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or (trusted and (info.st_uid or info.st_mode & 0o022)):
-        os.close(fd)
-        raise Refusal(f"Expected a protected root-owned regular file: {path}")
-    return os.fdopen(fd, "rb")
 
 
 def read_document(path):
@@ -107,38 +97,18 @@ def hash_file(source, algorithm="sha256"):
     return value
 
 
-def verify_stage(media):
+def verify_stage(media, stage_pin=SYSTEMD_STAGE):
     entries = [item for item in mounts() if item.point == media]
     if len(entries) != 1 or entries[0].filesystem != "iso9660" or "ro" not in entries[0].flags.split(","):
         raise Refusal("The signed stage3 must be on the explicitly mounted read-only source ISO.")
-    with open_regular(media / "gentoo-release.gpg", trusted=False) as key, \
-         open_regular(media / (STAGE + ".DIGESTS"), trusted=False) as signatures:
-        verified = run("gpgv", "--status-fd", "1", "--keyring", f"/proc/self/fd/{key.fileno()}",
-                       f"/proc/self/fd/{signatures.fileno()}", capture=True,
-                       pass_fds=(key.fileno(), signatures.fileno())).stdout
-    if not any(line.startswith("[GNUPG:] VALIDSIG ") and line.split()[-1] == RELEASE_KEY
-               for line in verified.splitlines()):
-        raise Refusal("The stage3 DIGESTS signer is not the pinned Gentoo release key.")
-    with open_regular(media / (STAGE + ".DIGESTS"), trusted=False) as digests:
-        text = digests.read().decode("ascii")
-    digest_pattern = r"(?m)^# SHA512 HASH\n" + STAGE_SHA512 + r"\s+" + re.escape(STAGE) + r"$"
-    if not re.search(digest_pattern, text):
-        raise Refusal("The signed DIGESTS does not describe the pinned stage3 hash.")
-    with open_regular(media / STAGE, trusted=False) as stage:
-        size = os.fstat(stage.fileno()).st_size
-        sha512 = hashlib.sha512()
-        sha256 = hashlib.sha256()
-        for block in iter(lambda: stage.read(MIB), b""):
-            sha512.update(block)
-            sha256.update(block)
-    if size != 905503944 or sha512.hexdigest() != STAGE_SHA512:
-        raise Refusal("The stage3 bytes do not match the signed manifest.")
-    return {"filename": STAGE, "sha512": STAGE_SHA512, "signer": RELEASE_KEY,
-            "sha256": sha256.hexdigest(), "size_bytes": size}
+    filename = stage_pin.filename
+    return check_stage(media / filename, media / (filename + ".DIGESTS"), media / "gentoo-release.gpg",
+                       stage_pin=stage_pin)
 
 
-def inspect_system_tree(archive, boot_paths):
+def inspect_system_tree(archive, measured_paths, patch_paths):
     entries, checksums = set(), {}
+    patch_directories = set(patch_paths)
     command = ["zstd", "-dc"]
     with subprocess.Popen(command, stdin=archive, stdout=subprocess.PIPE, env=SAFE_ENV) as decoder:
         try:
@@ -147,10 +117,17 @@ def inspect_system_tree(archive, boot_paths):
                 # already inspected to keep memory bounded on live systems.
                 while (member := tree.next()) is not None:
                     name = member.name.removeprefix("./")
+                    if name in patch_directories and (name in entries or not member.isdir() or
+                                                       member.uid != 0 or member.mode != 0o755):
+                        raise Refusal("The PipeWire patch directory is inaccessible to Portage. Prepare new materials.")
                     entries.add(name)
-                    if name in boot_paths:
+                    if name in measured_paths:
                         if name in checksums or not member.isfile():
-                            raise Refusal(f"Expected a single regular boot file: {name}")
+                            raise Refusal(f"Expected a single regular verified file: {name}")
+                        if name == LXQT_OPENBOX_TEMPLATE and (member.uid != 0 or member.mode != 0o600):
+                            raise Refusal("The LXQt Openbox template must be private and root-owned.")
+                        if patch_paths and name == PIPEWIRE_BELL_TARGET and (member.uid != 0 or member.mode != 0o644):
+                            raise Refusal("The PipeWire patch is inaccessible to Portage. Prepare new materials.")
                         with tree.extractfile(member) as content:
                             checksums[name] = hashlib.file_digest(content, "sha256").hexdigest()
                     tree.members.clear()
@@ -167,24 +144,42 @@ def inspect_system_tree(archive, boot_paths):
     return entries, checksums
 
 
-def checked_boot(archive, boot, resolution, desktop="none"):
+def checked_boot(archive, boot, resolution, desktop="none", *, init="systemd"):
     for key in ("kernel", "initramfs"):
         if not isinstance(boot.get(key), str) or not re.fullmatch(r"boot/[A-Za-z0-9_.+-]+", boot[key]):
             raise Refusal(f"The manifest has an invalid {key} path.")
     if boot.get("loader") not in ("grub", "grub-efi"):
         raise Refusal("The reference stage requires the verified GRUB EFI chain.")
-    entries, checksums = inspect_system_tree(archive, {boot["kernel"], boot["initramfs"]})
-    expected = {"etc/os-release", boot["kernel"], boot["initramfs"],
-                "usr/lib/systemd/systemd", "usr/bin/sudo", "usr/bin/env-update"}
+    measured = {boot["kernel"], boot["initramfs"]}
+    patch_paths = PIPEWIRE_BELL_PATCH_DIRS if desktop in PIPEWIRE_BELL_DESKTOPS else ()
+    if patch_paths:
+        measured.add(PIPEWIRE_BELL_TARGET)
+    if desktop == "lxqt":
+        measured.add(LXQT_OPENBOX_TEMPLATE)
+    entries, checksums = inspect_system_tree(archive, measured, patch_paths)
+    if patch_paths and (not set(patch_paths).issubset(entries) or
+                        checksums.get(PIPEWIRE_BELL_TARGET) != PIPEWIRE_BELL_SHA256):
+        raise Refusal("The prepared desktop system lacks the pinned PipeWire logout fix. Prepare new materials.")
+    if desktop == "lxqt" and checksums.get(LXQT_OPENBOX_TEMPLATE) != LXQT_OPENBOX_SHA256:
+        raise Refusal("The LXQt Openbox template is missing or changed. Prepare new materials.")
+    expected = {"etc/os-release", boot["kernel"], boot["initramfs"], "usr/bin/sudo", "usr/bin/env-update"}
+    expected.update(OPENRC_CONSOLE_FILES if init == "openrc" else {"usr/lib/systemd/systemd"})
     if desktop == "hyprland":
         expected.update({"usr/bin/Hyprland", "usr/bin/hyprctl", "usr/bin/uwsm",
                          "usr/share/wayland-sessions/hyprland-uwsm.desktop",
                          "etc/portage/package.accept_keywords/gentoo-installer-hyprland"})
+    reference = ONLINE_DESKTOPS.get(desktop)
+    if reference:
+        expected.update(reference.session_files)
     if not expected.issubset(entries) or not ({"usr/bin/grub-install", "usr/sbin/grub-install"} & entries):
         raise Refusal("The prepared filesystem lacks a required boot or system configuration file.")
-    units = ["systemd-resolved.service"]
-    units.extend(("NetworkManager.service", "sddm.service") if desktop == "hyprland"
-                 else ("systemd-networkd.service",))
+    units = []
+    if init == "systemd":
+        units.append("systemd-resolved.service")
+        if desktop == "none":
+            units.append("systemd-networkd.service")
+        else:
+            units.extend(("NetworkManager.service", reference.display_manager if reference else "sddm.service"))
     for unit in units:
         if not any(name.endswith("/" + unit) for name in entries):
             raise Refusal(f"The prepared filesystem lacks {unit}.")
@@ -222,50 +217,70 @@ def desktop_configuration(material):
     variant = material.get("desktop_variant")
     if profile == "none" and "desktop_variant" not in material:
         return {"desktop_profile": profile}
-    if profile == "hyprland" and variant == HYPRLAND_VARIANT:
+    reference = ONLINE_DESKTOPS.get(profile) if isinstance(profile, str) else None
+    if (profile == "hyprland" and variant == HYPRLAND_VARIANT) or (reference and variant == reference.variant):
         return {"desktop_profile": profile, "desktop_variant": variant}
     raise Refusal("The preparation uses an unsupported desktop variant.")
 
 
+def material_init(material, desktop):
+    init = material.get("init", "systemd")
+    if init == "systemd" or (init == "openrc" and desktop == "none"):
+        return init
+    raise Refusal("The preparation uses an unsupported desktop and init combination.")
+
+
 def check_desktop_fixture(desktop):
-    if desktop != "hyprland":
+    if desktop == "none":
         return
     devices = Path("/sys/bus/pci/devices")
     vmsvga = any(read(device / "vendor") == "0x15ad" and read(device / "device") == "0x0405" and
                  read(device / "class") == "0x030000" for device in devices.iterdir())
     if read("/sys/class/dmi/id/product_name") != "VirtualBox" or not vmsvga:
-        raise Refusal("The prepared Hyprland variant requires a VirtualBox VMSVGA guest.")
+        raise Refusal(f"The prepared {desktop} variant requires a VirtualBox VMSVGA guest.")
+
+
+def check_desktop_adapter(desktop):
+    if desktop != "hyprland":
+        return
+    try:
+        from hyprland_session import configure_hyprland_session, read_vmsvga_picker, render_compositor
+        read_vmsvga_picker()
+        rendered = render_compositor((), "us", "", "", False, "0")
+    except (ImportError, OSError, ValueError) as error:
+        raise Refusal(f"The Hyprland session adapter is incomplete or invalid: {error}") from error
+    if not callable(configure_hyprland_session) or not rendered.strip():
+        raise Refusal("The matching Hyprland session adapter is invalid.")
 
 
 def resolve_material(args, workspace, stack):
     metadata_path = manifest_path(workspace, args.material)
     protected_path(metadata_path)
     _, material = read_document(metadata_path)
+    desktop = desktop_configuration(material)["desktop_profile"]
+    init = material_init(material, desktop)
+    stage_pin = OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE
+    check_desktop_fixture(desktop)
+    check_desktop_adapter(desktop)
     staged = material["system_tree"]
     archive_path = manifest_path(workspace, staged["path"])
     protected_path(archive_path)
     archive = stack.enter_context(open_regular(archive_path))
-    stage = verify_stage(args.media)
+    if getattr(args, "prepare_console", False):
+        sources = workspace_sources(workspace, desktop, stage_pin=stage_pin)
+        for path in (sources.stage3, sources.digests, sources.keyring):
+            protected_path(path)
+        stage = check_stage(sources.stage3, sources.digests, sources.keyring, stage_pin=stage_pin)
+    else:
+        stage = verify_stage(args.media, stage_pin)
     if any(material["stage3"].get(key) != value for key, value in stage.items()):
         raise Refusal("The prepared root's stage3 ancestry does not match the verified input.")
     if staged["sha256"] != hash_file(archive) or staged["size_bytes"] != os.fstat(archive.fileno()).st_size:
         raise Refusal("The prepared filesystem archive changed.")
     resolution = material["dependency_resolution"]
-    if resolution["repository_revision"] != REPO:
+    if resolution["repository_revision"] != repository_pin(desktop).revision:
         raise Refusal("This reference path requires the pinned Gentoo tree.")
-    desktop = desktop_configuration(material)["desktop_profile"]
-    check_desktop_fixture(desktop)
-    if desktop == "hyprland":
-        try:
-            from hyprland_session import configure_hyprland_session, read_vmsvga_picker
-            read_vmsvga_picker()
-        except ImportError as error:
-            raise Refusal("The matching Hyprland session adapter is missing.") from error
-        except (OSError, ValueError) as error:
-            raise Refusal("The matching Hyprland screen picker is missing or invalid.") from error
-        if not callable(configure_hyprland_session):
-            raise Refusal("The matching Hyprland session adapter is invalid.")
-    checked_boot(archive, material["boot"], resolution, desktop)
+    checked_boot(archive, material["boot"], resolution, desktop, init=init)
     return material, archive
 
 
@@ -275,24 +290,37 @@ def valid_preferences(configuration):
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", configuration["account"]) \
        or configuration["account"] in {"root", "nobody", "portage", "daemon", "bin"}:
         raise Refusal("Choose an unused ordinary account name.")
-    if configuration["system_language"] not in {"en_US.UTF-8", "pl_PL.UTF-8"}:
-        raise Refusal("The reference system accepts en_US.UTF-8 or pl_PL.UTF-8.")
-    if configuration["timezone"] not in {"UTC", "Europe/Warsaw"}:
-        raise Refusal("The reference system accepts UTC or Europe/Warsaw.")
+    locales = {"de_DE.UTF-8", "en_US.UTF-8", "pl_PL.UTF-8"}
+    keymaps = {"de", "pl", "us"}
+    if configuration["system_language"] not in locales:
+        raise Refusal("The reference system accepts de_DE.UTF-8, en_US.UTF-8 or pl_PL.UTF-8.")
+    if configuration["timezone"] not in {"UTC", "Europe/Berlin", "Europe/Warsaw"}:
+        raise Refusal("The reference system accepts UTC, Europe/Berlin or Europe/Warsaw.")
     for key, allowed in (
-        ("regional_formats", {"en_US.UTF-8", "pl_PL.UTF-8"}),
-        ("console_keymap", {"pl", "us"}),
-        ("graphical_keymaps", {"pl", "us", "pl,us", "us,pl"}),
+        ("regional_formats", locales),
+        ("console_keymap", keymaps),
     ):
         if key in configuration and configuration[key] not in allowed:
             raise Refusal(f"Unsupported {key}. Select one of: {', '.join(sorted(allowed))}.")
+    if "graphical_keymaps" in configuration:
+        layouts = configuration["graphical_keymaps"].split(",")
+        if not set(layouts) <= keymaps or len(layouts) != len(set(layouts)):
+            raise Refusal("Select distinct graphical layouts from de, pl and us.")
 
 
 def make_plan(args, material, disk):
+    desktop = desktop_configuration(material)
+    reference = ONLINE_DESKTOPS.get(desktop["desktop_profile"])
+    init = material_init(material, desktop["desktop_profile"])
+    profile = (OPENRC_CONSOLE_PROFILE if init == "openrc" else
+               reference.portage_profile if reference else CONSOLE_PROFILE)
+    if getattr(args, "init", init) != init:
+        raise Refusal("The selected init differs from the verified preparation result.")
     configuration = {
         "architecture": "x86_64", "firmware": "uefi", "partitioning": "whole_disk",
-        "partition_table": "gpt", "filesystem": "ext4", "init": "systemd",
-        "libc": "glibc", "profile": PROFILE, **desktop_configuration(material),
+        "partition_table": "gpt", "filesystem": "ext4", "init": init,
+        "libc": "glibc", "profile": profile,
+        **desktop,
         "bootloader": "grub", "kernel": material.get("kernel_package", "gentoo-kernel"), "initramfs": "dracut",
         "package_mode": material.get("package_mode", "binary_only"),
         "stability": "stable", "licenses": "@FREE", "hostname": args.hostname,
@@ -352,18 +380,6 @@ def gate(workspace, payload, facts, approval):
         seal_file(directory / "plan.json", payload)
         seal_file(directory / "facts.json", json_bytes(facts))
         run(str(gate_path()), str(directory / "plan.json"), str(directory / "facts.json"), approval)
-
-
-def lock(path, stack):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    stack.callback(os.close, fd)
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022:
-        raise Refusal("The lock path is not protected.")
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as exc:
-        raise Refusal("Another installation is using this workspace or target.") from exc
 
 
 def stage(log, name, action, report):
@@ -444,9 +460,118 @@ def enable_service(root, unit):
     raise Refusal(f"The prepared stage lacks {unit}.")
 
 
+def desktop_config_path(root, relative):
+    """Create readable system settings even with the worker's private umask."""
+    parts = Path(relative).parts
+    if len(parts) < 2 or parts[0] != "etc" or ".." in parts:
+        raise Refusal("Invalid desktop configuration path.")
+    parent = root
+    for index, name in enumerate(parts[:-1]):
+        parent /= name
+        private = index >= 2 and parts[1] == "skel"
+        try:
+            parent.mkdir(mode=0o700)
+        except FileExistsError:
+            if parent.is_symlink() or not parent.is_dir():
+                raise Refusal(f"Invalid desktop configuration directory: {parent}")
+        else:
+            # Preserve package-managed permissions and private user templates.
+            if not private:
+                parent.chmod(0o755)
+    return parent / parts[-1]
+
+
+def configure_vm_desktop(root, display_manager, settings):
+    files = {
+        "etc/NetworkManager/conf.d/80-gentuix-dns.conf": "[main]\ndns=systemd-resolved\n",
+        "etc/environment.d/80-gentuix-vmsvga.conf": "LIBGL_ALWAYS_SOFTWARE=true\n",
+        POLKIT_ADMIN_RULE_PATH: POLKIT_ADMIN_RULE,
+        **settings,
+    }
+    for relative, content in files.items():
+        write_target(desktop_config_path(root, relative), content)
+    systemctl = ("chroot", str(root), "systemctl", "--root=/")
+    run(*systemctl, "disable", "systemd-networkd.socket", "systemd-networkd.service")
+    run(*systemctl, "enable", "NetworkManager.service", display_manager)
+    run(*systemctl, "--global", "enable", "pipewire.socket", "pipewire-pulse.socket", "wireplumber.service")
+    run(*systemctl, "set-default", "graphical.target")
+
+
+def configure_plasma_session(root, layouts):
+    configure_vm_desktop(root, ONLINE_DESKTOPS["plasma"].display_manager, {
+        "etc/sddm.conf.d/80-gentuix.conf": "[General]\nDisplayServer=x11\n",
+        "etc/xdg/kxkbrc": f"[Layout]\nUse=true\nLayoutList={layouts}\n",
+    })
+
+
+def configure_gnome_session(root, layouts):
+    profile = root / "etc/dconf/profile/user"
+    databases = profile.read_text(encoding="utf-8").splitlines() if profile.is_file() else ["user-db:user"]
+    if "system-db:gentuix" not in databases:
+        databases.append("system-db:gentuix")
+    sources = ", ".join(f"('xkb', '{layout}')" for layout in layouts.split(","))
+    configure_vm_desktop(root, ONLINE_DESKTOPS["gnome"].display_manager, {
+        "etc/dconf/profile/user": "\n".join(databases) + "\n",
+        "etc/dconf/db/gentuix.d/10-input": "[org/gnome/desktop/input-sources]\n"
+                                           f"sources=[{sources}]\n",
+    })
+    run("chroot", str(root), "dconf", "update")
+
+
+def xorg_keyboard(layouts):
+    switch_layout = '    Option "XkbOptions" "grp:alt_shift_toggle"\n' if "," in layouts else ""
+    return ('Section "InputClass"\n'
+            '    Identifier "Gentuix keyboard"\n'
+            '    MatchIsKeyboard "on"\n'
+            f'    Option "XkbLayout" "{layouts}"\n'
+            f'{switch_layout}EndSection\n')
+
+
+def configure_lightdm_session(root, desktop, layouts):
+    session = {"cinnamon": "cinnamon2d", "i3": "gentuix-i3"}.get(desktop, desktop)
+    portal = "x-cinnamon" if desktop == "cinnamon" else desktop
+    backends = "xapp;gtk" if desktop == "cinnamon" else "gtk"
+    configure_vm_desktop(root, ONLINE_DESKTOPS[desktop].display_manager, {
+        "etc/lightdm/lightdm.conf.d/80-gentuix.conf": f"[Seat:*]\nuser-session={session}\n"
+                                                     "greeter-session=lightdm-gtk-greeter\nallow-guest=false\n",
+        "etc/X11/xorg.conf.d/80-gentuix-keyboard.conf": xorg_keyboard(layouts),
+        f"etc/xdg-desktop-portal/{portal}-portals.conf": f"[preferred]\ndefault={backends}\n",
+    })
+
+
+def configure_lxqt_session(root, layouts):
+    configure_vm_desktop(root, ONLINE_DESKTOPS["lxqt"].display_manager, {
+        "etc/sddm.conf.d/80-gentuix.conf": "[General]\nDisplayServer=x11\n",
+        "etc/X11/xorg.conf.d/80-gentuix-keyboard.conf": xorg_keyboard(layouts),
+        "etc/skel/.config/lxqt/session.conf": "[General]\nwindow_manager=openbox\nleave_confirmation=true\n",
+        # The portal starts before LXQt exports its desktop name. Gentoo's
+        # LXQt searches /etc/xdg:/usr/share before the portal's sysconfdir.
+        "etc/xdg/xdg-desktop-portal/portals.conf":
+            "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=lxqt;gtk\n",
+    })
+
+
+def configure_openrc_console(root, tty_keymap, locale_settings):
+    write_target(root / "etc/env.d/02locale", locale_settings)
+    keymaps = root / "etc/conf.d/keymaps"
+    settings = keymaps.read_text(encoding="utf-8")
+    settings, replaced = re.subn(r"^keymap=.*$", f'keymap="{tty_keymap}"', settings, count=1, flags=re.MULTILINE)
+    if not replaced:
+        settings += f'\nkeymap="{tty_keymap}"\n'
+    write_target(keymaps, settings)
+    inittab = root / "etc/inittab"
+    entries = inittab.read_text(encoding="utf-8")
+    serial_console = "#s0:12345:respawn:/sbin/agetty -L 115200 ttyS0 vt100"
+    if serial_console in entries.splitlines():
+        write_target(inittab, entries.replace("\n" + serial_console + "\n", "\n" + serial_console[1:] + "\n"))
+    write_target(root / "etc/resolv.conf", "")
+    run("chroot", str(root), "rc-update", "add", "dhcpcd", "default")
+
+
 def configure(root, configuration, root_uuid, esp_uuid, password):
     language, zone = configuration["system_language"], configuration["timezone"]
-    hyprland = configuration.get("desktop_profile") == "hyprland"
+    desktop = configuration.get("desktop_profile", "none")
+    init = material_init(configuration, desktop)
     polish = language.startswith("pl")
     region = configuration.get("regional_formats", language)
     tty_keymap = configuration.get("console_keymap", "pl" if polish else "us")
@@ -459,8 +584,8 @@ def configure(root, configuration, root_uuid, esp_uuid, password):
     categories = ("NUMERIC", "TIME", "MONETARY", "PAPER", "NAME", "ADDRESS",
                   "TELEPHONE", "MEASUREMENT", "IDENTIFICATION")
     formats = "".join(f"LC_{category}={region}\n" for category in categories) if region != language else ""
-    write_target(root / "etc/locale.conf", f"LANG={language}\n" + formats)
-    write_target(root / "etc/vconsole.conf", f"KEYMAP={tty_keymap}\n")
+    locale_settings = f"LANG={language}\n" + formats
+    write_target(root / "etc/locale.conf", locale_settings)
     zone_file = root / "usr/share/zoneinfo" / zone
     if not zone_file.is_file():
         raise Refusal("The selected timezone is absent from the staged system.")
@@ -468,21 +593,26 @@ def configure(root, configuration, root_uuid, esp_uuid, password):
     if localtime.exists() or localtime.is_symlink():
         localtime.unlink()
     localtime.symlink_to("/usr/share/zoneinfo/" + zone)
-    if not hyprland:
-        run("chroot", str(root), "systemctl", "--root=/", "set-default", "multi-user.target")
-        network = root / "etc/systemd/network"
-        network.mkdir(parents=True, exist_ok=True)
-        write_target(network / "20-wired.network", "[Match]\nType=ether\n\n[Network]\nDHCP=yes\n")
-        enable_service(root, "systemd-networkd.service")
-    enable_service(root, "systemd-resolved.service")
-    resolv = root / "etc/resolv.conf"
-    if resolv.exists() or resolv.is_symlink():
-        resolv.unlink()
-    resolv.symlink_to("/run/systemd/resolve/stub-resolv.conf")
+    if init == "openrc":
+        configure_openrc_console(root, tty_keymap, locale_settings)
+    else:
+        write_target(root / "etc/vconsole.conf", f"KEYMAP={tty_keymap}\n")
+        if desktop == "none":
+            run("chroot", str(root), "systemctl", "--root=/", "set-default", "multi-user.target")
+            network = root / "etc/systemd/network"
+            network.mkdir(parents=True, exist_ok=True)
+            write_target(network / "20-wired.network", "[Match]\nType=ether\n\n[Network]\nDHCP=yes\n")
+            enable_service(root, "systemd-networkd.service")
+        enable_service(root, "systemd-resolved.service")
+        resolv = root / "etc/resolv.conf"
+        if resolv.exists() or resolv.is_symlink():
+            resolv.unlink()
+        resolv.symlink_to("/run/systemd/resolve/stub-resolv.conf")
     run("chroot", str(root), "locale-gen")
-    # Gentoo's shell profile sources the generated environment from stage3.
-    # Regenerate it after writing locale.conf, which env.d/02locale links to.
+    # Gentoo's login shell sources the environment generated from /etc/env.d.
     run("chroot", str(root), "env-update")
+    if desktop == "lxqt":
+        configure_lxqt_session(root, layouts)
     name = configuration["account"]
     run("chroot", str(root), "useradd", "-m", "-G", "wheel", "-s", "/bin/bash", "--", name)
     # PAM may print password suggestions and policy messages. Keep the
@@ -497,16 +627,24 @@ def configure(root, configuration, root_uuid, esp_uuid, password):
     sudo_config.mkdir(mode=0o750, exist_ok=True)
     write_target(sudo_config / "gentoo-installer-wheel", "%wheel ALL=(ALL:ALL) ALL\n", 0o440)
     run("chroot", str(root), "visudo", "-c")
-    if hyprland:
+    if desktop == "hyprland":
         from hyprland_session import configure_hyprland_session
         options = "grp:alt_shift_toggle" if "," in layouts else ""
         configure_hyprland_session(root, name, xkb_layouts=layouts, xkb_options=options,
                                   language="pl" if polish else "en",
                                   vmsvga_software=configuration["desktop_variant"] == HYPRLAND_VARIANT)
+    elif desktop == "plasma":
+        configure_plasma_session(root, layouts)
+    elif desktop == "gnome":
+        configure_gnome_session(root, layouts)
+    elif desktop in {"xfce", "mate", "cinnamon", "i3"}:
+        configure_lightdm_session(root, desktop, layouts)
     world = root / "var/lib/portage/world"
     packages = set(world.read_text(encoding="ascii").splitlines()) if world.is_file() else set()
     packages.update({"app-admin/sudo", "sys-boot/grub", "sys-kernel/dracut",
                      "sys-kernel/installkernel", "sys-kernel/" + configuration["kernel"]})
+    if init == "openrc":
+        packages.add("net-misc/dhcpcd")
     write_target(world, "\n".join(sorted(packages)) + "\n")
 
 
@@ -657,7 +795,7 @@ def apply_plan(args, workspace, material, plan, payload, archive, digest, passwo
     print("Filesystem installation finished. Boot from the target after detaching the ISOs.", flush=True)
 
 
-WORKER_ERRORS = (Refusal, OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError,
+WORKER_ERRORS = (Refusal, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError,
                  RecursionError, tarfile.TarError)
 
 
@@ -689,12 +827,27 @@ def wizard_session(connection, args, workspace, authorized_disk):
             verify_selection(request["selection"], disk)
             check_floor(disk)
             require_inactive_target(workspace, disk)
-            report("verifying")
+            if getattr(args, "prepare_console", False):
+                desktop = selected.desktop_profile
+                name = online_material(desktop, selected.init)
+                if name is None:
+                    raise Refusal("The selected profile requires a separately prepared reference.")
+                check_desktop_fixture(desktop)
+                args = argparse.Namespace(**{**vars(args), "material": name})
+                manifest = workspace / args.material
+                if not manifest.exists() and not manifest.is_symlink():
+                    script = Path(__file__).with_name("prepare-reference.py")
+                    protected_path(script)
+                    prep = run_path(str(script))
+                    prep["prepare_official"](workspace, lambda stage: report("preparing", stage=stage),
+                                             desktop=desktop, init=selected.init)
+            if not report("verifying"):
+                return False
             material, archive = resolve_material(args, workspace, stack)
-            if (desktop_configuration(material)["desktop_profile"] != "hyprland"
+            if (desktop_configuration(material)["desktop_profile"] != selected.desktop_profile
                     or material.get("kernel_package") != "gentoo-kernel-bin"
                     or material.get("package_mode") != "prefer_binary"):
-                raise Refusal("The worker needs the matching prepared Hyprland archive.")
+                raise Refusal("The prepared system does not match the selected reference profile and package policy.")
             plan, payload, digest = checked_plan(workspace, selected, material, disk)
             if not report("plan", digest=digest, plan=payload.decode("utf-8")):
                 return False
@@ -728,6 +881,8 @@ def main():
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--media", type=Path, default=Path("/mnt/gi-media"))
     parser.add_argument("--material", default="prepared-reference.json")
+    parser.add_argument("--prepare-console", action="store_true",
+                        help="prepare the selected online reference profile on demand")
     parser.add_argument("--target", type=Path, required=True)
     parser.add_argument("--plan-name", default="install-plan.json")
     parser.add_argument("--hostname", default="gentoo")
@@ -735,6 +890,8 @@ def main():
     parser.add_argument("--system-language", default="en_US.UTF-8")
     parser.add_argument("--timezone", default="UTC")
     args = parser.parse_args()
+    if args.prepare_console and (args.action != "serve" or args.material != "prepared-reference.json"):
+        parser.error("--prepare-console requires serve with the default reference material.")
     if os.geteuid():
         raise Refusal("Use the separate reference worker in the root console of the disposable guest.")
     if not re.fullmatch(r"[a-zA-Z0-9_.+-]+\.json", args.plan_name):
@@ -778,8 +935,11 @@ def main():
             return
 
         valid_preferences(plan["configuration"])
-        if desktop_configuration(plan["configuration"]) != desktop_configuration(material):
+        prepared_desktop = desktop_configuration(material)
+        if desktop_configuration(plan["configuration"]) != prepared_desktop:
             raise Refusal("The plan desktop differs from the verified preparation result.")
+        if plan["configuration"].get("init") != material_init(material, prepared_desktop["desktop_profile"]):
+            raise Refusal("The plan init differs from the verified preparation result.")
         if plan["operations"] != list(SCHEDULE) or plan["boot"] != material["boot"]:
             raise Refusal("The plan changed its boot inputs or execution schedule.")
         if plan["artifacts"] != {"stage3": material["stage3"], "system_tree": material["system_tree"]} \

@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
+from reference_profiles import POLKIT_ADMIN_RULE, POLKIT_ADMIN_RULE_PATH
+
 
 HYPRLAND_CPV = "gui-wm/hyprland-0.57.2"
 SESSION_ENTRY = "hyprland.desktop"
@@ -24,12 +26,6 @@ GTK_POLKIT_CPV = "gnome-extra/polkit-gnome-0.105-r2"
 GTK_POLKIT_EXECUTABLE = "/usr/libexec/polkit-gnome-authentication-agent-1"
 GTK_POLKIT_AUTOSTART = "autostart/polkit-gnome-authentication-agent-1.desktop"
 GTK_POLKIT_HIDE_AUTOSTART = "[Desktop Entry]\nType=Application\nName=Polkit authentication agent\nHidden=true\n"
-POLKIT_ADMIN_RULE_PATH = "etc/polkit-1/rules.d/49-gentoo-installer-wheel.rules"
-POLKIT_ADMIN_RULE = """// Match the installer administrator group's PAM identity.
-polkit.addAdminRule(function(action, subject) {
-    return ["unix-group:wheel"];
-});
-"""
 VMSVGA_PICKER_PATH = "usr/libexec/gentoo-installer-hyprland-share-picker"
 VMSVGA_SCREENCAST = f"""screencopy {{
     force_shm = 1

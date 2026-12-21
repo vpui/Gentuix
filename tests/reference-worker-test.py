@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from runpy import run_path
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -21,9 +22,27 @@ from unittest.mock import Mock, patch
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import reference_wizard
+from reference_storage import Refusal, check_ext4_workspace_state
 
 
 class ReferenceWorkerTests(unittest.TestCase):
+    def test_workspace_ext4_errors_block_preparation(self):
+        with tempfile.TemporaryFile() as backing:
+            fd = backing.fileno()
+            for state in (0, 1):
+                os.pwrite(fd, b"\x53\xef" + state.to_bytes(2, "little"), 1024 + 0x38)
+                check_ext4_workspace_state(fd)
+            for state in (2, 3):
+                os.pwrite(fd, b"\x53\xef" + state.to_bytes(2, "little"), 1024 + 0x38)
+                with self.assertRaisesRegex(Refusal, "e2fsck"):
+                    check_ext4_workspace_state(fd)
+            os.pwrite(fd, b"\x00\x00", 1024 + 0x38)
+            with self.assertRaisesRegex(Refusal, "superblock"):
+                check_ext4_workspace_state(fd)
+            os.ftruncate(fd, 0)
+            with self.assertRaisesRegex(Refusal, "superblock"):
+                check_ext4_workspace_state(fd)
+
     def test_incomplete_installation_blocks_changed_plan_for_the_same_disk(self):
         worker = run_path(str(TOOLS / "install-reference.py"))
         apply = worker["apply_plan"]
@@ -121,6 +140,13 @@ class ReferenceWorkerTests(unittest.TestCase):
             work = prep["Work"](Path(directory))
             example = work.root / "example"
             example.write_bytes(b"snapshot content")
+            keyring = work.root / "etc/portage/gnupg"
+            keyring.mkdir(parents=True)
+            (keyring / "private-key").write_bytes(b"temporary trust anchor")
+            staging = keyring.with_name("gnupg.getuto.tmp")
+            staging.mkdir()
+            (staging / "private-key").write_bytes(b"unfinished trust anchor")
+            (keyring.parent / "make.conf").touch()
             partial = work.run_dir / "rootfs.tar.zst.partial"
             partial.write_bytes(b"incomplete")
             with self.assertRaises(prep["PreparationError"]):
@@ -132,6 +158,9 @@ class ReferenceWorkerTests(unittest.TestCase):
             self.assertFalse(partial.exists())
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), material["sha256"])
             self.assertEqual(subprocess.check_output(["tar", "-xOf", archive, "./example"]), example.read_bytes())
+            members = subprocess.check_output(["tar", "--list", "--file", archive], text=True).splitlines()
+            self.assertIn("./etc/portage/make.conf", members)
+            self.assertFalse(any(name.startswith("./etc/portage/gnupg") for name in members))
 
     def test_target_receives_unique_machine_identity(self):
         configure = run_path(str(TOOLS / "install-reference.py"))["configure"]
@@ -180,6 +209,312 @@ class ReferenceWorkerTests(unittest.TestCase):
         with self.assertRaises(worker["Refusal"]):
             desktop_configuration({"desktop_profile": "none", "desktop_variant": "sddm-uwsm-vmsvga"})
 
+    def test_plasma_enables_the_display_manager_and_user_audio_with_networkmanager(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_plasma_session"]
+        run = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(configure.__globals__, run=run):
+            root = Path(directory)
+            configure(root, "pl,us")
+            self.assertIn("LayoutList=pl,us\n", (root / "etc/xdg/kxkbrc").read_text())
+            self.assertIn("dns=systemd-resolved", (root / "etc/NetworkManager/conf.d/80-gentuix-dns.conf").read_text())
+            self.assertIn('return ["unix-group:wheel"]', (root / worker["POLKIT_ADMIN_RULE_PATH"]).read_text())
+            systemctl = ("chroot", str(root), "systemctl", "--root=/")
+            run.assert_any_call(*systemctl, "enable", "NetworkManager.service", "sddm.service")
+            run.assert_any_call(*systemctl, "--global", "enable", "pipewire.socket", "pipewire-pulse.socket", "wireplumber.service")
+            run.assert_any_call(*systemctl, "set-default", "graphical.target")
+        desktop = {"desktop_profile": "plasma", "desktop_variant": "sddm-wayland-vmsvga"}
+        self.assertEqual(worker["desktop_configuration"](desktop), desktop)
+        with self.assertRaises(worker["Refusal"]):
+            worker["desktop_configuration"]({**desktop, "desktop_variant": "sddm-uwsm-vmsvga"})
+
+    def test_gnome_configures_gdm_and_both_keyboard_layouts(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_gnome_session"]
+        run = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(configure.__globals__, run=run):
+            root = Path(directory)
+            configure(root, "us,pl")
+            self.assertEqual((root / "etc/dconf/profile/user").read_text(), "user-db:user\nsystem-db:gentuix\n")
+            self.assertIn("sources=[('xkb', 'us'), ('xkb', 'pl')]",
+                          (root / "etc/dconf/db/gentuix.d/10-input").read_text())
+            self.assertIn('return ["unix-group:wheel"]', (root / worker["POLKIT_ADMIN_RULE_PATH"]).read_text())
+            systemctl = ("chroot", str(root), "systemctl", "--root=/")
+            run.assert_any_call(*systemctl, "enable", "NetworkManager.service", "gdm.service")
+            run.assert_any_call("chroot", str(root), "dconf", "update")
+        desktop = {"desktop_profile": "gnome", "desktop_variant": "gdm-wayland-vmsvga"}
+        self.assertEqual(worker["desktop_configuration"](desktop), desktop)
+        with self.assertRaises(worker["Refusal"]):
+            worker["desktop_configuration"]({**desktop, "desktop_variant": "sddm-wayland-vmsvga"})
+
+    def test_xfce_configures_lightdm_x11_keyboard_and_gtk_portal(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_lightdm_session"]
+        run = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(configure.__globals__, run=run):
+            root = Path(directory)
+            configure(root, "xfce", "pl,us")
+            lightdm = (root / "etc/lightdm/lightdm.conf.d/80-gentuix.conf").read_text()
+            self.assertIn("user-session=xfce\ngreeter-session=lightdm-gtk-greeter\nallow-guest=false\n", lightdm)
+            keyboard = root / "etc/X11/xorg.conf.d/80-gentuix-keyboard.conf"
+            self.assertIn('Option "XkbLayout" "pl,us"', keyboard.read_text())
+            self.assertIn('Option "XkbOptions" "grp:alt_shift_toggle"', keyboard.read_text())
+            self.assertEqual((root / "etc/xdg-desktop-portal/xfce-portals.conf").read_text(), "[preferred]\ndefault=gtk\n")
+            rule = root / "etc/polkit-1/rules.d/49-gentoo-installer-wheel.rules"
+            self.assertIn('return ["unix-group:wheel"]', rule.read_text())
+            systemctl = ("chroot", str(root), "systemctl", "--root=/")
+            run.assert_any_call(*systemctl, "enable", "NetworkManager.service", "lightdm.service")
+            configure(root, "xfce", "us")
+            self.assertNotIn("XkbOptions", keyboard.read_text())
+            configure(root, "mate", "us")
+            self.assertIn("user-session=mate\n",
+                          (root / "etc/lightdm/lightdm.conf.d/80-gentuix.conf").read_text())
+            self.assertEqual((root / "etc/xdg-desktop-portal/mate-portals.conf").read_text(),
+                             "[preferred]\ndefault=gtk\n")
+            configure(root, "cinnamon", "us")
+            self.assertIn("user-session=cinnamon2d\n",
+                          (root / "etc/lightdm/lightdm.conf.d/80-gentuix.conf").read_text())
+            self.assertEqual((root / "etc/xdg-desktop-portal/x-cinnamon-portals.conf").read_text(),
+                             "[preferred]\ndefault=xapp;gtk\n")
+            configure(root, "i3", "us")
+            self.assertIn("user-session=gentuix-i3\n",
+                          (root / "etc/lightdm/lightdm.conf.d/80-gentuix.conf").read_text())
+            self.assertEqual((root / "etc/xdg-desktop-portal/i3-portals.conf").read_text(),
+                             "[preferred]\ndefault=gtk\n")
+        desktop = {"desktop_profile": "xfce", "desktop_variant": "lightdm-x11-vmsvga"}
+        self.assertEqual(worker["desktop_configuration"](desktop), desktop)
+        with self.assertRaises(worker["Refusal"]):
+            worker["desktop_configuration"]({**desktop, "desktop_variant": "gdm-wayland-vmsvga"})
+
+    def test_desktop_directories_with_private_worker_umask(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_lxqt_session"]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(configure.__globals__, run=Mock()):
+            root = Path(directory)
+            rules = root / "etc/polkit-1/rules.d"
+            rules.mkdir(parents=True)
+            rules.chmod(0o750)
+            previous = os.umask(0o077)
+            try:
+                configure(root, "us,pl")
+            finally:
+                os.umask(previous)
+            for relative in ("xdg", "xdg/xdg-desktop-portal", "X11/xorg.conf.d", "environment.d"):
+                self.assertEqual(stat.S_IMODE((root / "etc" / relative).stat().st_mode), 0o755, relative)
+            self.assertEqual(stat.S_IMODE(rules.stat().st_mode), 0o750)
+            self.assertEqual(stat.S_IMODE((root / "etc/skel/.config/lxqt").stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE((root / "etc/xdg/xdg-desktop-portal/portals.conf").stat().st_mode),
+                             0o644)
+
+    def test_desktop_config_refuses_redirected_parents(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "etc").mkdir()
+            (root / "etc/xdg").symlink_to(root)
+            for name in ("etc/xdg/xdg-desktop-portal/portals.conf", "etc/../outside", "/etc/test"):
+                with self.subTest(name=name), self.assertRaises(worker["Refusal"]):
+                    worker["desktop_config_path"](root, name)
+            self.assertFalse((root / "xdg-desktop-portal").exists())
+
+    def test_lxqt_openbox_preserves_other_shortcuts_and_vendor_config(self):
+        worker = run_path(str(TOOLS / "prepare-reference.py"))
+        seed = worker["seed_lxqt_openbox"]
+        self.assertIn(worker["LXQT_OPENBOX_SHA256"][:8], worker["online_material"]("lxqt", "systemd"))
+        self.assertNotIn(worker["LXQT_OPENBOX_SHA256"][:8], worker["online_material"]("plasma", "systemd"))
+        stock = (b'<openbox_config><keyboard><keybind key="W-e"><action name="Execute">'
+                 b'<startupnotify><name>Konqueror</name></startupnotify>'
+                 b'<command>kfmclient openProfile filemanagement</command></action></keybind>'
+                 b'<keybind key="A-F4"><action name="Close"/></keybind></keyboard></openbox_config>')
+        expected = stock.replace(b"Konqueror", b"PCManFM-Qt").replace(
+            b"kfmclient openProfile filemanagement", b"/usr/bin/pcmanfm-qt")
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+                seed.__globals__, LXQT_OPENBOX_STOCK_SHA256=hashlib.sha256(stock).hexdigest(),
+                LXQT_OPENBOX_SHA256=hashlib.sha256(expected).hexdigest()):
+            root = Path(directory)
+            source = root / worker["LXQT_OPENBOX_STOCK"]
+            dest = root / worker["LXQT_OPENBOX_TEMPLATE"]
+            source.parent.mkdir(parents=True)
+            (root / "etc/skel").mkdir()
+            source.write_bytes(stock + b"changed")
+            with self.assertRaisesRegex(Refusal, "Unrecognized Openbox"):
+                seed(root)
+            self.assertFalse(dest.exists())
+            source.write_bytes(stock)
+            dest.parent.parent.symlink_to(source.parent)
+            with self.assertRaisesRegex(Refusal, "Invalid LXQt template"):
+                seed(root)
+            dest.parent.parent.unlink()
+            seed(root)
+            self.assertEqual(source.read_bytes(), stock)
+            self.assertEqual(dest.read_bytes(), expected)
+            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(dest.parent.stat().st_mode), 0o700)
+            dest.write_bytes(b"custom")
+            with self.assertRaisesRegex(Refusal, "overwrite"):
+                seed(root)
+            self.assertEqual(dest.read_bytes(), b"custom")
+            dest.unlink()
+            dest.symlink_to(root / "absent")
+            with self.assertRaisesRegex(Refusal, "overwrite"):
+                seed(root)
+            self.assertFalse((root / "absent").exists())
+
+    def test_lxqt_binding_must_be_unambiguous(self):
+        render = run_path(str(TOOLS / "prepare-reference.py"))["lxqt_openbox_config"]
+        for count in (0, 2):
+            stock = b"<name>Konqueror</name>" + count * b"<command>kfmclient openProfile filemanagement</command>"
+            with self.subTest(count=count), patch.dict(render.__globals__,
+                                                       LXQT_OPENBOX_STOCK_SHA256=hashlib.sha256(stock).hexdigest()):
+                with self.assertRaisesRegex(Refusal, "ambiguous"):
+                    render(stock)
+
+    def test_lxqt_refuses_old_or_changed_template_before_disk_approval(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        check = worker["checked_boot"]
+        template = worker["LXQT_OPENBOX_TEMPLATE"]
+        boot = {"kernel": "boot/test", "initramfs": "boot/initramfs-test", "loader": "grub-efi"}
+        for files in ({}, {template: "0" * 64}):
+            def inspect(archive, measured, patch_paths):
+                self.assertIn(template, measured)
+                return set(patch_paths), {worker["PIPEWIRE_BELL_TARGET"]: worker["PIPEWIRE_BELL_SHA256"], **files}
+
+            with self.subTest(files=files), patch.dict(check.__globals__, inspect_system_tree=inspect):
+                with self.assertRaisesRegex(Refusal, "LXQt Openbox template"):
+                    check(None, boot, {}, "lxqt")
+
+    def test_lxqt_seeds_openbox_and_the_lxqt_file_chooser(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_lxqt_session"]
+        run = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(configure.__globals__, run=run):
+            root = Path(directory)
+            configure(root, "us,pl")
+            files = root / "etc/skel/.config"
+            self.assertIn("window_manager=openbox", (files / "lxqt/session.conf").read_text())
+            portals = root / "etc/xdg/xdg-desktop-portal/portals.conf"
+            self.assertEqual(portals.read_text(), "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=lxqt;gtk\n")
+            self.assertFalse((files / "xdg-desktop-portal/lxqt-portals.conf").exists())
+            self.assertIn('Option "XkbLayout" "us,pl"',
+                          (root / "etc/X11/xorg.conf.d/80-gentuix-keyboard.conf").read_text())
+            systemctl = ("chroot", str(root), "systemctl", "--root=/")
+            run.assert_any_call(*systemctl, "enable", "NetworkManager.service", "sddm.service")
+        desktop = {"desktop_profile": "lxqt", "desktop_variant": "sddm-x11-openbox-vmsvga"}
+        self.assertEqual(worker["desktop_configuration"](desktop), desktop)
+        with self.assertRaises(worker["Refusal"]):
+            worker["desktop_configuration"]({**desktop, "desktop_variant": "sddm-wayland-vmsvga"})
+
+    def test_preparation_stages_the_pinned_pipewire_patch(self):
+        preparer = run_path(str(TOOLS / "prepare-reference.py"))
+        for desktop in ("plasma", "lxqt"):
+            with self.subTest(desktop=desktop), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                etc = root / "etc/portage"
+                etc.mkdir(parents=True)
+                (etc / "make.conf").touch()
+                (etc / "make.profile").symlink_to("/old/profile")
+                profile = preparer["ONLINE_DESKTOPS"][desktop].portage_profile
+                (root / "var/db/repos/gentoo/profiles" / profile).mkdir(parents=True)
+                previous = os.umask(0o077)
+                try:
+                    preparer["configure_portage"](SimpleNamespace(root=root), desktop)
+                finally:
+                    os.umask(previous)
+                patch = root / preparer["PIPEWIRE_BELL_TARGET"]
+                self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), preparer["PIPEWIRE_BELL_SHA256"])
+                self.assertEqual(stat.S_IMODE(patch.stat().st_mode), 0o644)
+                for relative in preparer["PIPEWIRE_BELL_PATCH_DIRS"]:
+                    self.assertEqual(stat.S_IMODE((root / relative).stat().st_mode), 0o755)
+                self.assertNotEqual(preparer["online_material"](desktop, "systemd"), f"prepared-{desktop}-dc117ab7.json")
+
+    def test_lxqt_breeze_source_fallback_is_version_and_profile_specific(self):
+        preparer = run_path(str(TOOLS / "prepare-reference.py"))
+        read = preparer["resolution_transactions"]
+        atom = "kde-frameworks/breeze-icons-6.31.0:6/6.31::gentoo"
+        row = f'[ebuild  N     ] {atom} USE="-test" 0 KiB\n'
+        self.assertEqual(read(row, "lxqt"), [("ebuild", atom, 'USE="-test"')])
+        for line, desktop in ((row.replace("6.31.0:", "6.31.0-r1:"), "lxqt"),
+                              (row.replace("breeze-icons", "ki18n"), "lxqt"), (row, "xfce")):
+            with self.subTest(line=line, desktop=desktop), self.assertRaisesRegex(
+                    preparer["PreparationError"], "outside the reviewed reference"):
+                read(line, desktop)
+
+    def test_plasma_source_fallback_matches_the_pinned_kde_frameworks(self):
+        preparer = run_path(str(TOOLS / "prepare-reference.py"))
+        transactions = preparer["resolution_transactions"]
+        for package in ("ki18n", "breeze-icons"):
+            atom = f"kde-frameworks/{package}-6.31.0:6/6.31::gentoo"
+            row = f"[ebuild  N     ] {atom} USE=\"-test\" 0 KiB\n"
+            with self.subTest(package=package):
+                self.assertEqual(transactions(row, "plasma"), [("ebuild", atom, 'USE="-test"')])
+                with self.assertRaisesRegex(preparer["PreparationError"], "outside the reviewed reference"):
+                    transactions(row.replace("6.31.0:6", "6.31.0-r1:6"), "plasma")
+
+    def test_reference_resolution_compares_use_build_slot_and_origin(self):
+        module = run_path(str(TOOLS / "prepare-reference.py"))
+        read = module["resolution_transactions"]
+        row = '[binary  N g   ] gui-apps/sddm-0.21.0-r1-3:0::gentoo USE="systemd" ABI_X86="64" 3,560 KiB\n'
+        local = row.replace(" g ", "   ").replace("3,560", "0")
+        self.assertEqual(read(row), read(local))
+        target = row.replace(" USE=", " to /mnt/target/ USE=")
+        self.assertEqual(len(read(row + target)), 2)
+        self.assertNotEqual(read(row), read(target))
+        for before, after in (("systemd", "-systemd"), ('"64"', '"32"'), ("-3:", "-4:"), (":0::", ":1::")):
+            with self.subTest(field=before):
+                self.assertNotEqual(read(row), read(local.replace(before, after)))
+        for invalid in (row + row, row.replace("::gentoo", "::overlay"), row.replace("::gentoo", ""),
+                        row + "[ebuild  N ]\n", row + "[blocks B     ] sys-auth/elogind\n"):
+            with self.assertRaises(module["PreparationError"]):
+                read(invalid)
+
+    def test_working_volume_merge_waits_for_matching_offline_resolution(self):
+        module = run_path(str(TOOLS / "prepare-reference.py"))
+        prepare = module["prepare_packages"]
+        plan = '[binary  N g   ] app-admin/sudo-1.9.17_p2-r1-1::gentoo USE="pam" 1 KiB\n'
+        for mismatch in (False, True):
+            with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                kernel = root / "example.gpkg"
+                kernel.write_bytes(b"test")
+                resolv = root / "etc/resolv.conf"
+                resolv.parent.mkdir()
+                resolv.write_bytes(b"# previous\n")
+                events = []
+
+                def chroot(command, *args, offline=False, capture=False):
+                    if command == "getuto":
+                        return
+                    if command == "dracut":
+                        self.assertTrue(offline)
+                        events.append("dracut")
+                    elif "--pretend" in args:
+                        self.assertTrue(capture)
+                        self.assertIn("--getbinpkg=n" if offline else "--getbinpkg=y", args)
+                        events.append("local" if offline else "online")
+                        return plan.replace("pam", "-pam") if offline and mismatch else plan
+                    elif "--fetchonly" in args:
+                        self.assertFalse(offline)
+                        events.append("fetch")
+                    else:
+                        self.assertEqual(command, "emerge")
+                        self.assertTrue(offline)
+                        self.assertIn("--getbinpkg=n", args)
+                        events.append("merge")
+
+                work = SimpleNamespace(root=root, chroot=chroot, runtime=ExitStack)
+                with patch.dict(prepare.__globals__, KERNEL_ARTIFACT_SHA512=hashlib.sha512(b"test").hexdigest(),
+                                package_resolution=Mock(return_value={})):
+                    if mismatch:
+                        with self.assertRaisesRegex(module["PreparationError"], "plan changed"):
+                            prepare(work, kernel, {}, report=events.append)
+                    else:
+                        prepare(work, kernel, {}, report=events.append)
+                expected = ["online", "fetch_packages", "fetch", "verify_packages", "local"]
+                if not mismatch:
+                    expected.extend(["merge_packages", "merge", "build_initramfs", "dracut"])
+                self.assertEqual(events, expected)
+                self.assertEqual(resolv.read_bytes(), b"# previous\n")
+
     def test_boot_files_and_package_database_are_checked_in_one_stream(self):
         worker = run_path(str(TOOLS / "install-reference.py"))
         with tempfile.TemporaryDirectory() as directory:
@@ -202,11 +537,60 @@ class ReferenceWorkerTests(unittest.TestCase):
             with archive.open("rb") as stream:
                 worker["checked_boot"](stream, boot, {"packages": [{"atom": "=cat/pkg-1::gentoo"}]})
                 self.assertEqual(stream.tell(), 0)
+                for desktop in ("plasma", "lxqt"):
+                    with self.subTest(desktop=desktop), self.assertRaisesRegex(
+                            worker["Refusal"], "lacks the pinned PipeWire logout fix"):
+                        worker["checked_boot"](stream, boot, {"packages": [{"atom": "=cat/pkg-1::gentoo"}]}, desktop)
                 with self.assertRaisesRegex(worker["Refusal"], "does not match the archived Portage"):
                     worker["checked_boot"](stream, boot, {"packages": [{"atom": "=cat/pkg-2::gentoo"}]})
                 with self.assertRaisesRegex(worker["Refusal"], "initramfs does not match"):
                     worker["checked_boot"](stream, dict(boot, initramfs_sha256="0" * 64),
                                            {"packages": [{"atom": "=cat/pkg-1::gentoo"}]})
+
+    def test_lxqt_template_permissions_in_the_actual_archive(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        template = worker["LXQT_OPENBOX_TEMPLATE"]
+        for uid, mode in ((0, 0o600), (0, 0o644), (1000, 0o600)):
+            with self.subTest(uid=uid, mode=mode), tempfile.TemporaryFile() as raw:
+                with tarfile.open(fileobj=raw, mode="w") as tree:
+                    entry = tarfile.TarInfo("./" + template)
+                    entry.uid, entry.mode = uid, mode
+                    tree.addfile(entry)
+                raw.seek(0)
+                with tempfile.TemporaryFile() as archive:
+                    subprocess.run(["zstd", "-q", "-c"], stdin=raw, stdout=archive, check=True)
+                    archive.seek(0)
+                    if uid == 0 and mode == 0o600:
+                        _, sums = worker["inspect_system_tree"](archive, {template}, ())
+                        self.assertEqual(sums[template], hashlib.sha256(b"").hexdigest())
+                    else:
+                        with self.assertRaisesRegex(Refusal, "private and root-owned"):
+                            worker["inspect_system_tree"](archive, {template}, ())
+
+    def test_plasma_rejects_an_archive_with_a_patch_portage_could_not_read(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        patch_path = worker["PIPEWIRE_BELL_TARGET"]
+        dirs = worker["PIPEWIRE_BELL_PATCH_DIRS"]
+        patch_bytes = (TOOLS.parent / "data/patches/pipewire" / Path(patch_path).name).read_bytes()
+        for dir_mode, file_mode in ((0o700, 0o644), (0o755, 0o600)):
+            with self.subTest(dir_mode=dir_mode, file_mode=file_mode), tempfile.TemporaryFile() as raw:
+                with tarfile.open(fileobj=raw, mode="w") as tree:
+                    for directory in dirs:
+                        entry = tarfile.TarInfo("./" + directory)
+                        entry.type = tarfile.DIRTYPE
+                        entry.mode = dir_mode
+                        tree.addfile(entry)
+                    entry = tarfile.TarInfo("./" + patch_path)
+                    entry.mode = file_mode
+                    entry.size = len(patch_bytes)
+                    tree.addfile(entry, io.BytesIO(patch_bytes))
+                raw.seek(0)
+                with tempfile.TemporaryFile() as archive:
+                    subprocess.run(["zstd", "-q", "-c"], stdin=raw, stdout=archive, check=True)
+                    archive.seek(0)
+                    with self.assertRaisesRegex(worker["Refusal"], "inaccessible to Portage"):
+                        worker["checked_boot"](archive, {"kernel": "boot/test", "initramfs": "boot/initramfs-test",
+                                                         "loader": "grub-efi"}, {}, "plasma")
 
     def test_hyprland_compare_keeps_use_repository_and_binpkg_identity(self):
         transactions = run_path(str(TOOLS / "prepare-hyprland.py"))["transactions"]
@@ -234,6 +618,139 @@ class ReferenceWorkerTests(unittest.TestCase):
         return dict(reference_wizard.FIXED_OPTIONS, hostname="hypr-test", account="vmadmin",
                     system_language="en_US.UTF-8", regional_formats="pl_PL.UTF-8",
                     console_keymap="pl", graphical_keymaps="us,pl", timezone="UTC", **changes)
+
+    def test_preparation_reports_the_current_step_before_expensive_operations(self):
+        build = run_path(str(TOOLS / "prepare-reference.py"))["build_prepared"]
+        events = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            root = workspace / "root"
+            root.mkdir()
+            work = SimpleNamespace(root=root, log=workspace / "prepare.log",
+                                   unpack=lambda *_: events.append("extract"))
+            sources = SimpleNamespace(stage3=workspace / "stage3", digests=workspace / "stage3.DIGESTS",
+                                      keyring=workspace / "gentoo.gpg", repo_archive=workspace / "portage.tar.gz",
+                                      kernel_artifact=workspace / "kernel")
+            with patch.dict(build.__globals__, verify_stage=Mock(), verify_repository=Mock(),
+                            verify_kernel=Mock(), isolate_mounts=Mock(), Work=lambda _: work,
+                            configure_portage=Mock(), installed_packages=Mock(), prepare_boot=Mock(),
+                            prepare_packages=lambda *_, **_options: events.append("merge"),
+                            snapshot=lambda _: events.append("snapshot"), publish=Mock()):
+                build(workspace, sources, {}, events.append)
+        self.assertEqual(events, ["unpack_sources", "extract", "extract", "resolve_packages", "merge",
+                                  "archive_system", "snapshot"])
+
+    def test_console_prepares_on_request_and_waits_for_matching_approval(self):
+        wizard_session = run_path(str(TOOLS / "install-reference.py"))["wizard_session"]
+        disk = {"stable_id": "serial:vm-test", "size_bytes": 64 * 1024**3}
+        material = {"kernel_package": "gentoo-kernel-bin", "package_mode": "prefer_binary"}
+        args = SimpleNamespace(prepare_console=True)
+        config = self.wizard_config(desktop_profile="none", hypr_terminal="kitty")
+        prepare = {"protocol": 1, "action": "prepare", "configuration": config, "selection": {}}
+        digest = hashlib.sha256(b"console plan").hexdigest()
+
+        stages = ["fetch_sources", "fetch_stage3", "fetch_repository", "fetch_kernel", "unpack_sources",
+                  "resolve_packages", "fetch_packages", "verify_packages", "merge_packages", "build_initramfs",
+                  "archive_system"]
+
+        def acquire(_workspace, report, *, desktop, init):
+            self.assertEqual(desktop, "none")
+            self.assertEqual(init, "systemd")
+            for stage in stages:
+                report(stage)
+
+        def plan(_workspace, selected, _material, _disk):
+            self.assertEqual(selected.desktop_profile, "none")
+            self.assertFalse(hasattr(selected, "hypr_terminal"))
+            return {}, b"console plan", digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            root, ui = socket.socketpair()
+            install = Mock()
+            with root, ui, ui.makefile("rb") as stream, patch.dict(wizard_session.__globals__, {
+                "lock": Mock(), "initial_target": lambda *a: disk, "assert_same": Mock(),
+                "verify_selection": Mock(), "protected_path": Mock(),
+                "run_path": lambda *a: {"prepare_official": acquire},
+                "resolve_material": lambda *a: (material, None), "checked_plan": plan, "apply_plan": install,
+            }):
+                thread = threading.Thread(target=wizard_session, args=(root, args, Path(directory), disk), daemon=True)
+                thread.start()
+                ui.settimeout(3)
+                ui.sendall((json.dumps(prepare) + "\n").encode())
+                messages = [json.loads(stream.readline()) for _ in range(len(stages) + 2)]
+                self.assertEqual([frame["event"] for frame in messages], ["preparing"] * len(stages) + ["verifying", "plan"])
+                self.assertEqual([frame["stage"] for frame in messages[:-2]], stages)
+                self.assertEqual(messages[-1]["digest"], digest)
+                ui.shutdown(socket.SHUT_WR)
+                thread.join(3)
+                self.assertFalse(thread.is_alive())
+            install.assert_not_called()
+        with self.assertRaisesRegex(reference_wizard.Refusal, "no executable"):
+            reference_wizard.preferences(self.wizard_config(desktop_profile="sway"))
+
+    def test_openrc_console_has_separate_material_and_rejects_graphical_choices(self):
+        preparer = run_path(str(TOOLS / "prepare-reference.py"))
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        material = preparer["online_material"]
+        self.assertNotEqual(material("none", "openrc"), material("none", "systemd"))
+        self.assertIsNone(material("plasma", "openrc"))
+        config = reference_wizard.preferences(self.wizard_config(init="openrc", desktop_profile="none"))
+        self.assertEqual(config["init"], "openrc")
+        with self.assertRaisesRegex(reference_wizard.Refusal, "no executable"):
+            reference_wizard.preferences(self.wizard_config(init="openrc", desktop_profile="plasma"))
+        with self.assertRaisesRegex(worker["Refusal"], "unsupported desktop and init"):
+            worker["material_init"]({"init": "openrc"}, "plasma")
+
+    def test_worker_validates_independent_language_region_and_three_layouts(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        config = dict(
+            self.wizard_config(), system_language="en_US.UTF-8", regional_formats="de_DE.UTF-8",
+            console_keymap="pl", graphical_keymaps="us,de,pl", timezone="Europe/Berlin")
+        worker["valid_preferences"](config)
+        with self.assertRaisesRegex(worker["Refusal"], "distinct graphical layouts"):
+            worker["valid_preferences"](dict(config, graphical_keymaps="de,pl,de"))
+
+    def test_openrc_console_enables_dhcp_and_preserves_keymap_options(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_openrc_console"]
+        run = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(configure.__globals__, run=run):
+            root = Path(directory)
+            for name in ("etc/conf.d", "etc/env.d"):
+                (root / name).mkdir(parents=True)
+            keymaps = root / "etc/conf.d/keymaps"
+            keymaps.write_text('keymap="us"\nwindowkeys="YES"\n')
+            inittab = root / "etc/inittab"
+            inittab.write_text("id:3:initdefault:\n#s0:12345:respawn:/sbin/agetty -L 115200 ttyS0 vt100\n")
+            resolv = root / "etc/resolv.conf"
+            resolv.symlink_to("/run/systemd/resolve/stub-resolv.conf")
+            config = "LANG=en_US.UTF-8\nLC_TIME=pl_PL.UTF-8\n"
+            configure(root, "pl", config)
+            self.assertEqual(keymaps.read_text(), 'keymap="pl"\nwindowkeys="YES"\n')
+            self.assertEqual((root / "etc/env.d/02locale").read_text(), config)
+            self.assertIn("\ns0:12345:respawn:", inittab.read_text())
+            self.assertEqual(resolv.read_text(), "")
+            self.assertFalse(resolv.is_symlink())
+            run.assert_called_once_with("chroot", str(root), "rc-update", "add", "dhcpcd", "default")
+
+    def test_disconnect_after_preparation_skips_verification_until_the_next_request(self):
+        wizard_session = run_path(str(TOOLS / "install-reference.py"))["wizard_session"]
+        disk = {"stable_id": "serial:vm-test", "size_bytes": 64 * 1024**3}
+        config = self.wizard_config(desktop_profile="none")
+        request = {"protocol": 1, "action": "prepare", "configuration": config, "selection": {}}
+        resolve = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root, ui = socket.socketpair()
+            prepare = Mock(side_effect=lambda *_, **_options: ui.shutdown(socket.SHUT_RDWR))
+            with root, ui, patch.dict(wizard_session.__globals__, {
+                "lock": Mock(), "initial_target": lambda *a: disk, "assert_same": Mock(),
+                "verify_selection": Mock(), "protected_path": Mock(),
+                "run_path": lambda *a: {"prepare_official": prepare}, "resolve_material": resolve,
+            }):
+                ui.sendall((json.dumps(request) + "\n").encode())
+                self.assertFalse(wizard_session(root, SimpleNamespace(prepare_console=True), Path(directory), disk))
+            prepare.assert_called_once()
+        resolve.assert_not_called()
 
     def test_wizard_handles_disconnection_approval_and_execution_errors(self):
         wizard_session = run_path(str(TOOLS / "install-reference.py"))["wizard_session"]

@@ -26,6 +26,16 @@ MAX_BLOCK = 1024**2
 MIRRORS = ("distfiles.gentoo.org", "distfiles-cdn.gentoo.org", "gentoo.osuosl.org")
 STAGE = Path("gentoo-compact-stage")
 GUI_ROOT = STAGE / "gui/root"
+WORKER_TOOLS = (
+    "install-reference.py", "minimal-reference.py", "reference_storage.py", "reference_wizard.py", "reference_sources.py",
+    "reference_profiles.py",
+    "hyprland_session.py", "hyprland-share-picker.py", "render-hyprland.py",
+)
+PREPARATION_DATA = (
+    Path("data/bootstrap/gentoo-weekly.gpg"),
+    Path("data/patches/pipewire/x11-bell-idempotent.patch"),
+    Path("data/patches/pipewire/COPYING"),
+)
 
 
 def sha256(data):
@@ -233,7 +243,35 @@ def append_initramfs(base, root):
         cpio_header(stream, "TRAILER!!!", 0)
 
 
-def prepare(recipe_path, package, output, local_iso):
+def stage_reference(root, package, target, workspace_uuid, prepare_console=False):
+    destination = root / STAGE / "gui/reference"
+    tools = destination / "tools"
+    destination.mkdir(mode=0o700)
+    tools.mkdir()
+    for name in WORKER_TOOLS:
+        shutil.copyfile(package / "tools" / name, tools / name)
+    if prepare_console:
+        shutil.copyfile(package / "tools/prepare-reference.py", tools / "prepare-reference.py")
+        for path in PREPARATION_DATA:
+            (destination / path.parent).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(package / path, destination / path)
+    shutil.copyfile(package / "VERSION", destination / "VERSION")
+    shutil.copyfile(package / "tools/prepared-gate", tools / "prepared-gate.bin")
+    gate = tools / "prepared-gate"
+    gate.write_text(
+        '#!/bin/sh\n'
+        'runtime=/opt/gentoo-compact/root/usr/lib64\n'
+        'exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" '
+        '/opt/gentoo-compact/reference/tools/prepared-gate.bin "$@"\n', encoding="ascii",
+    )
+    gate.chmod(0o755)
+    (tools / "prepared-gate.bin").chmod(0o755)
+    (destination / "settings.json").write_text(json.dumps({"target": target, "workspace_uuid": workspace_uuid,
+                                                             "prepare_console": prepare_console}),
+                                                encoding="ascii")
+
+
+def prepare(recipe_path, package, output, local_iso, reference=None, prepare_console=False):
     if recipe_path.stat().st_size > 4 * MIB:
         raise ValueError("Minimal recipe is too large.")
     recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
@@ -257,6 +295,8 @@ def prepare(recipe_path, package, output, local_iso):
         write_parts(recipe["kernel"], recipe, cache, kernel, 32 * MIB)
         write_parts(recipe["initrd"], recipe, cache, initrd, 192 * MIB)
         assemble_tree(recipe, cache, package, root)
+        if reference:
+            stage_reference(root, package, *reference, prepare_console=prepare_console)
         generate_indexes(root, workspace, recipe["kernel_version"])
         append_initramfs(initrd, root)
         if initrd.stat().st_size > 256 * MIB:
@@ -273,9 +313,13 @@ def main():
     for name in ("recipe", "package", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--iso", type=Path, help="use local ISO bytes instead of a Gentoo mirror")
+    parser.add_argument("--reference", nargs=2, metavar=("TARGET", "WORKSPACE_UUID"))
+    parser.add_argument("--prepare-console", action="store_true")
     args = parser.parse_args()
+    if args.prepare_console and not args.reference:
+        parser.error("--prepare-console requires --reference TARGET WORKSPACE_UUID.")
     try:
-        prepare(args.recipe, args.package, args.output, args.iso)
+        prepare(args.recipe, args.package, args.output, args.iso, args.reference, args.prepare_console)
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError, lzma.LZMAError) as error:
         parser.exit(1, f"Gentuix Minimal: {error}\n")
 

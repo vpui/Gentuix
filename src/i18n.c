@@ -198,9 +198,9 @@ char *tr_count(const Translations *translations, const char *id, guint count)
     if (!format) {
         g_free(key);
         key = g_strconcat(id, ".", plural_category(translations->fallback, number), NULL);
-        format = tr(translations, key);
+        format = g_hash_table_lookup(translations->fallback->messages, key);
     }
-    g_auto(GStrv) parts = g_strsplit(format, "{n}", -1);
+    g_auto(GStrv) parts = g_strsplit(format ? format : key, "{n}", -1);
     return g_strjoinv(number, parts);
 }
 

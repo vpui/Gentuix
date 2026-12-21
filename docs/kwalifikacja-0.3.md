@@ -1,4 +1,24 @@
-# Kwalifikacja konfiguracji Gentoo Installer 0.3.0
+# Kwalifikacja konfiguracji Gentoo Installer 0.3.x
+
+## LXQt, regresja Super+E, 21 grudnia 2026
+
+Na dysku różnicowym z systemem zainstalowanym przez `dev.24` odtworzono błąd Openboxa. Super+E wywoływał nieobecny `kfmclient`. W gościu wykonano funkcję generującą konfigurację z `dev.25` na domyślnym pliku Openbox 3.6.1-r11. Wynik trafił na konto testowe w `~/.config/openbox/rc.xml` z trybem 0600 w katalogu 0700. Suma SHA-256 pliku pakietu pozostała bez zmian. Po przeładowaniu Openboxa oraz po miękkim restarcie i ponownym logowaniu przez SDDM skrót otworzył katalog domowy. X11 potwierdził klasę okna `pcmanfm-qt`.
+
+Użyto VirtualBox, UEFI, VMSVGA, 1 vCPU, 3072 MiB i samego VDI. Sieć i dźwięk były odłączone. Ten test obejmuje istniejącą sesję. W nowej instalacji preparer tworzy szablon w `/etc/skel`, a wykonawca sprawdza jego sumę, właściciela i tryb w archiwum. Nazwa manifestu LXQt zawiera prefiks sumy szablonu. Starsze materiały pozostają na woluminie. Nadal trzeba potwierdzić utworzenie nowego konta z tym szablonem w pełnej instalacji z Minimal. [Procedura](../tests/lxqt/README.md).
+
+## LXQt 2.4.0, 14 grudnia 2026
+
+Próba objęła lokalne pakiety QA dla amd64. Użyto oficjalnego Gentoo Minimal `20261129T170102Z`, jednego napędu optycznego i bootstrapu z lokalnego serwera TLS. Bootstrap pobrał 114,4 MiB ze 122 zakresów LiveGUI. Uruchomienie kreatora wymagało przejścia do dołączonego środowiska graficznego z innym jądrem. Próba nie obejmowała GitHub Releases.
+
+1. Na pustym VDI 40 GiB i osobnym roboczym VDI 48 GiB kreator `0.3.2-dev.23` przygotował 178 transakcji z repozytorium Gentoo `06950562eaa70c506f4058308c71f2f24010aba4`. Użyto lokalnej kopii stage3, DIGESTS, repozytorium i pakietu jądra. Plan online i powtórzenie offline były zgodne. Portage wykonał 166 operacji binarnych i 12 ebuildów. Sprawdzono użycie poprawki PipeWire 1.6.9 podczas kompilacji, tryb 0644 pliku i 0755 katalogów. Panel 2.4.1-r2 zbudowano z obsługą XEmbed dla nm-applet.
+2. Pierwszy system uruchomił się bez ISO. Po zalogowaniu odczyt `/etc/xdg/xdg-desktop-portal/portals.conf` zakończył się odmową z powodu 0700 na katalogu nadrzędnym. Poprawiono wspólnego wykonawcę konfiguracji pulpitów. Przy tworzeniu katalogów publicznych ustawia on 0755 niezależnie od umask. Zachowuje uprawnienia istniejących katalogów i prywatne katalogi użytkownika.
+3. Na kolejnym pustym VDI 40 GiB uruchomiono kreator `0.3.2-dev.24` z Minimal i zweryfikowano ponownie archiwum przygotowane przez dev.23. Podczas pierwszej weryfikacji maszyna z 2 vCPU i 4096 MiB przestała odpowiadać. Przyczyna pozostaje nieustalona. Cel był nadal pusty. Po ponownym starcie i sprawdzeniu ext4 dysku roboczego offline ukończono instalację z 1 vCPU i 3072 MiB. Bez ręcznej zmiany konfiguracji na zainstalowanym systemie. Środowisko testowe obejmowało VirtualBox, UEFI, GPT, ext4, systemd, jądro 6.18.65, GRUB EFI, VMSVGA bez 3D, NAT i AC97.
+4. Odłączono ISO i dysk roboczy. Sprawdzono dwa rozruchy z celu, w tym miękki restart z aktywnego pulpitu, i trzy logowania przez SDDM. Po wylogowaniu zmieniły się identyfikator sesji i PID PipeWire. Przeszły kontrole X11, Openbox, QTerminala, PCManFM-Qt, panelu i menu NetworkManagera, Ethernetu i HTTPS, ustawień portali XDG i GTK, graficznego polkit, blokady i odblokowania. Przed restartem i po nim portal LXQt zwrócił wybrany plik. Potwierdzono ścieżkę wywołania przez D-Bus i zawartość pliku. Zachowano locale pl_PL.UTF-8, układy pl,us oraz Europe/Warsaw.
+5. Załadowany moduł PipeWire odpowiadał sumie z kompilacji. Cztery próby wykryły sygnał 997 Hz na monitorze wyjścia AC97. Po wylogowaniu odnotowano dwa wywołania obsługi dzwonka X11 bez wykrytej awarii w sprawdzonych dziennikach. Host nie udostępniał mikrofonu.
+
+[Procedura i sondy sesji](../tests/lxqt/README.md) dotyczą tego wariantu. Pozostają do sprawdzenia powtarzalność z dwoma vCPU, pełny proces bez przygotowanego cache na jednym pakiecie, inny sprzęt, OpenRC, skalowanie Qt, fizyczne wejście audio oraz udostępnianie ekranu. XScreenSaver 6.12 wyświetla ostrzeżenie o starej wersji. Nowszy wariant wymaga kolejnej próby logowania i blokady.
+
+## Wcześniejsze próby 0.3.0
 
 Macierz dotyczy lokalnej wersji testowej amd64. Zachowuje wyniki dla konkretnych obrazów, ustawień i dysków VM. Zmiana obrazu startowego, wariantu GPU, init, układu dysku lub pulpitu tworzy osobny przypadek.
 
@@ -18,6 +38,7 @@ Do prób użyto przypiętych obrazów. Ponownie zweryfikowano podpis Minimal `in
 | Konsola po instalacji, EN | Ta sama konfiguracja VirtualBox/UEFI/systemd/ext4. `en_US.UTF-8`, klawiatura `us`, `UTC` | Instalacja `0.3.0-rc-local` na pustym 32 GiB VDI, dwa rozruchy bez ISO, logowanie i sudo, obie partycje zamontowane, DHCP, DNS i HTTPS. Na drugim rozruchu zweryfikowano `multi-user.target` po zastosowaniu opisanej niżej poprawki. |
 | Hyprland po instalacji z Minimal, PL | VirtualBox, oficjalne Minimal `20261101`, glibc, systemd, UEFI, GPT/ESP/ext4/GRUB, Hyprland `0.57.2`, SDDM/UWSM, VMSVGA bez 3D, Wayland, `pl_PL.UTF-8`, XKB `pl,us` | Na 40 GiB VDI sprawdzono sesję, portal wyboru pliku i ekranu, polkit, dźwięk cyfrowy, aplikacje i ponowne logowanie. Po wcześniejszej panice PID 1 zaliczono siedem restartów i trzy kolejne pod obciążeniem. Przyczyna pojedynczej paniki pozostaje otwarta. [Sesja i restarty](hyprland-vm.md) |
 | Hyprland po instalacji z LiveGUI, EN | VirtualBox, LiveGUI `20260913`, kreator GTK przez XWayland. Ten sam wariant systemd i Hyprlanda. Interfejs PL, system `en_US.UTF-8`, regionalne `pl_PL.UTF-8`, konsola `pl`, XKB `us,pl`, `UTC` | `0.3.0-rc2-local` przeszedł zatwierdzenie w GTK, zapis na pustym VDI, kontrolę dysku sąsiedniego, dwa rozruchy i logowania bez ISO, 13 kontroli sesji oraz graficzne uwierzytelnienie polkit. Skonfigurowane locale działało od pierwszego startu. |
+| Hyprland z kreatora uruchomionego na oficjalnym Minimal | VirtualBox 7.2.22, Minimal `20261129`, kompaktowe jądro graficzne, GTK/Xorg, UEFI, VMSVGA bez 3D, systemd, GPT/ESP/ext4/GRUB, Hyprland `0.57.2`, język PL | Lokalny `0.3.2-dev.3` zweryfikował wcześniej przygotowane materiały, przyjął zgodę w GTK i ukończył instalację na pustym VDI 40 GiB. Dwa rozruchy i logowania przez SDDM do Wayland z samego VDI, 13 zaliczonych kontroli sesji oraz osobno Rofi z Thunarem, polkit i blokada ekranu. [Procedura i wynik](kreator-instalacja.md#stan-kwalifikacji). |
 | Start narzędzi na Minimal | VirtualBox, oficjalne Minimal `20261101` i `20261129`, jądra `6.18.57` i `6.18.65`, UEFI i lokalna konsola | `--probe` działa również w `0.3.0-rc-local` na `20261101`. Bezpośrednie GUI jest zablokowane przez brak sesji i urządzeń `/dev/dri` oraz `/dev/fb0`. [Raport Minimal](minimal.md) |
 
 ### Konsola EN i poprawka rozruchu

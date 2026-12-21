@@ -1,6 +1,9 @@
 #include "execution.h"
 #include "i18n.h"
 
+#include <glib/gstdio.h>
+#include <unistd.h>
+
 static Hardware machine(const char *arch, gboolean efi)
 {
     return (Hardware){.arch = (char *)arch, .efi = efi, .disks = g_ptr_array_new()};
@@ -46,7 +49,8 @@ static void profile_and_storage_conflicts(void)
     const Disk disk = {.name = "sda", .in_use = TRUE};
     Hardware hardware = machine("x86_64", FALSE);
     g_ptr_array_add(hardware.disks, (gpointer)&disk);
-    config_set(&config, OPT_ACCOUNT, "root");
+    config_set(&config, OPT_ACCOUNT, "portage");
+    config_set(&config, OPT_HOST, "Gentoo");
     config_set(&config, OPT_INIT, "openrc");
     config_set(&config, OPT_DISK, "sda");
     config_set(&config, OPT_FIRMWARE, "bios");
@@ -55,6 +59,7 @@ static void profile_and_storage_conflicts(void)
     g_autoptr(GArray) issues = validate_config(&config, profile, &hardware);
     g_assert_true(has_issue(issues, "issue.profile_init"));
     g_assert_true(has_issue(issues, "issue.account"));
+    g_assert_true(has_issue(issues, "issue.hostname"));
     g_assert_true(has_issue(issues, "issue.disk_rejected"));
     g_assert_true(has_issue(issues, "issue.bootloader_bios"));
     g_assert_true(has_issue(issues, "issue.third_party"));
@@ -121,7 +126,7 @@ static void independent_translation_and_plural_forms(void)
     g_assert_cmpstr(de, ==, "0 Fehler zu beheben");
     const TranslationField fields[] = {
         {"disk", "VDI {hostname} 100%"}, {"capacity", "40 GiB"}, {"minimum", "9 GiB"},
-        {"account", "anna"}, {"hostname", "gentoo-vm"},
+        {"account", "anna"}, {"hostname", "gentoo-vm"}, {"desktop", "Hyprland"},
     };
     g_autofree char *summary = tr_fields(&text, "install.summary", fields, G_N_ELEMENTS(fields));
     g_assert_cmpstr(summary, ==, "Datenträger VDI {hostname} 100% · 40 GiB (9 GiB benötigt)\n"
@@ -141,6 +146,44 @@ static void independent_translation_and_plural_forms(void)
     translations_clear(&text);
 }
 
+static void rtl_catalogue_uses_english_rules_for_its_fallback(void)
+{
+    Translations text = {0};
+    g_autoptr(GError) error = NULL;
+    g_autofree char *root = g_dir_make_tmp("gentuix-locale-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_autofree char *directory = g_build_filename(root, "locales", NULL);
+    g_assert_cmpint(g_mkdir(directory, 0700), ==, 0);
+    g_autofree char *english = g_build_filename(directory, "en.ini", NULL);
+    g_autofree char *arabic = g_build_filename(directory, "ar.ini", NULL);
+    g_autofree char *catalogue = NULL;
+    g_assert_true(g_file_get_contents("data/locales/en.ini", &catalogue, NULL, &error));
+    g_assert_no_error(error);
+    g_assert_true(g_file_set_contents(english, catalogue, -1, &error));
+    g_assert_no_error(error);
+    g_assert_true(g_file_set_contents(arabic,
+        "[language]\nid=ar\nname=العربية\nstatus=review\ndirection=rtl\n"
+        "[integer plurals]\nzero=^0$\ntwo=^2$\n"
+        "[messages]\nnav.next=التالي\nreview.errors.zero=لا أخطاء ({n})\nreview.errors.other={n} أخطاء\n",
+        -1, &error));
+    g_assert_no_error(error);
+    g_assert_true(translations_load(&text, root, &error));
+    g_assert_no_error(error);
+    g_assert_true(translations_select(&text, "ar"));
+    g_assert_true(text.active->rtl);
+    g_assert_cmpstr(text.active->status, ==, "review");
+    g_assert_cmpstr(tr(&text, "nav.next"), ==, "التالي");
+    g_autofree char *zero = tr_count(&text, "review.errors", 0);
+    g_autofree char *two = tr_count(&text, "review.errors", 2);
+    g_assert_cmpstr(zero, ==, "لا أخطاء (0)");
+    g_assert_cmpstr(two, ==, "2 errors to fix");
+    translations_clear(&text);
+    g_assert_cmpint(g_unlink(arabic), ==, 0);
+    g_assert_cmpint(g_unlink(english), ==, 0);
+    g_assert_cmpint(g_rmdir(directory), ==, 0);
+    g_assert_cmpint(g_rmdir(root), ==, 0);
+}
+
 static void target_change_invalidates_selection(void)
 {
     InstallConfig config;
@@ -148,7 +191,8 @@ static void target_change_invalidates_selection(void)
     config_set(&config, OPT_ACCOUNT, "anna");
     config_set(&config, OPT_DISK, "sda");
     Disk disk = {.name = "sda", .model = "VM", .serial = "old", .wwid = "",
-                 .device_number = "8:0", .size_bytes = G_GUINT64_CONSTANT(4294967296), .use_known = TRUE};
+                 .device_number = "8:0", .size_bytes = G_GUINT64_CONSTANT(4294967296),
+                 .logical_sector_bytes = 512, .physical_sector_bytes = 4096, .use_known = TRUE};
     g_autofree char *selection = disk_fingerprint(&disk);
     config_bind_disk(&config, selection);
     Hardware hardware = machine("x86_64", TRUE);
@@ -161,6 +205,10 @@ static void target_change_invalidates_selection(void)
     g_assert_cmpstr(execution_blocker(original), ==, "review.draft_only");
     g_assert_false(has_issue(original->issues, "issue.disk_changed"));
 
+    disk.logical_sector_bytes = 4096;
+    g_autoptr(DraftPlan) changed_geometry = plan_build(&config, profile, &hardware);
+    g_assert_true(has_issue(changed_geometry->issues, "issue.disk_changed"));
+    disk.logical_sector_bytes = 512;
     disk.serial = "new";
     g_autoptr(DraftPlan) replaced = plan_build(&config, profile, &hardware);
     g_assert_true(has_issue(replaced->issues, "issue.disk_changed"));
@@ -191,6 +239,48 @@ static void selected_components_affect_package_roots(void)
     config_clear(&config);
 }
 
+static void detects_multiple_pci_graphics_devices(void)
+{
+    g_autofree char *root = g_dir_make_tmp("gentuix-pci-XXXXXX", NULL);
+    g_assert_nonnull(root);
+    const char *const devices[][4] = {
+        {"0000:01:00.0", "0x030200\n", "0x10de\n", "0x1f95\n"},
+        {"0000:00:02.0", "0x030000\n", "0x8086\n", "0x9a78\n"},
+        {"0000:00:1f.6", "0x020000\n", "0x8086\n", "0x15e3\n"},
+    };
+    const char *const fields[] = {"class", "vendor", "device"};
+    for (guint i = 0; i < G_N_ELEMENTS(devices); ++i) {
+        g_autofree char *device = g_build_filename(root, devices[i][0], NULL);
+        g_assert_cmpint(g_mkdir(device, 0700), ==, 0);
+        for (guint j = 0; j < G_N_ELEMENTS(fields); ++j) {
+            g_autofree char *path = g_build_filename(device, fields[j], NULL);
+            g_assert_true(g_file_set_contents(path, devices[i][j + 1], -1, NULL));
+        }
+    }
+    g_autofree char *driver = g_build_filename(root, devices[1][0], "driver", NULL);
+    g_assert_cmpint(symlink("../../../drivers/i915", driver), ==, 0);
+    g_autoptr(GPtrArray) graphics = hardware_probe_graphics(root);
+    g_assert_cmpuint(graphics->len, ==, 2);
+    GraphicsDevice *integrated = g_ptr_array_index(graphics, 0);
+    GraphicsDevice *discrete = g_ptr_array_index(graphics, 1);
+    g_assert_cmpstr(integrated->vendor_id, ==, "0x8086");
+    g_assert_cmpstr(integrated->driver, ==, "i915");
+    g_assert_cmpstr(discrete->address, ==, "0000:01:00.0");
+    g_assert_cmpstr(discrete->device_id, ==, "0x1f95");
+    g_assert_null(discrete->driver);
+
+    g_assert_cmpint(g_remove(driver), ==, 0);
+    for (guint i = 0; i < G_N_ELEMENTS(devices); ++i) {
+        g_autofree char *device = g_build_filename(root, devices[i][0], NULL);
+        for (guint j = 0; j < G_N_ELEMENTS(fields); ++j) {
+            g_autofree char *path = g_build_filename(device, fields[j], NULL);
+            g_assert_cmpint(g_remove(path), ==, 0);
+        }
+        g_assert_cmpint(g_rmdir(device), ==, 0);
+    }
+    g_assert_cmpint(g_rmdir(root), ==, 0);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -198,8 +288,10 @@ int main(int argc, char **argv)
     g_test_add_func("/model/conflicts", profile_and_storage_conflicts);
     g_test_add_func("/model/plan", plan_is_structured_and_cannot_execute);
     g_test_add_func("/model/i18n", independent_translation_and_plural_forms);
+    g_test_add_func("/model/i18n-rtl-fallback", rtl_catalogue_uses_english_rules_for_its_fallback);
     g_test_add_func("/model/target-swap", target_change_invalidates_selection);
     g_test_add_func("/model/components", selected_components_affect_package_roots);
+    g_test_add_func("/model/hardware-graphics", detects_multiple_pci_graphics_devices);
     return g_test_run();
 }
 

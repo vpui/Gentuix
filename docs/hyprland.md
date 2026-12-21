@@ -1,6 +1,6 @@
 # Hyprland jako priorytetowy profil docelowy
 
-**Status · kandydat instalacyjny.** Poniżej znajduje się jedna konfiguracja do kwalifikacji oraz katalog opcji personalizacji. Status zmieni się po rozwiązaniu Portage na właściwym target root, instalacji do obrazu VM, rozruchu bez ISO i testach kompletnej sesji.
+**Status · rozruch i logowanie potwierdzone dla wariantu VirtualBox.** Lokalny `0.3.2-dev.3` zainstalował Hyprland 0.57.2 z oficjalnego Minimal, a po odłączeniu ISO zalogował użytkownika przez SDDM i UWSM przy pierwszym rozruchu i po restarcie. Próba używała przygotowanego zestawu pakietów, systemd, UEFI, ext4 i VMSVGA bez 3D. Poniżej znajduje się konfiguracja referencyjna oraz opcje, które nadal wymagają osobnej kwalifikacji. [Próba kreatora](kreator-instalacja.md#stan-kwalifikacji) · [Testy sesji i informacje o VM](hyprland-vm.md)
 
 ## Źródła i blokada dystrybucji
 

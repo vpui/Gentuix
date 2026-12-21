@@ -2,6 +2,42 @@
 
 ## Development
 
+- Local `0.3.2-dev.25` prepares a private LXQt Openbox template so Super+E launches PCManFM-Qt. The worker checks its digest and mode before disk approval. Existing LXQt material stays separate. The shortcut passed a disk-only restart on a test copy of dev.24. Fresh dev.25 installation still needs qualification.
+- Minimal checks workspace UUID uniqueness in automatic and explicit selection, then repeats the device checks before mounting. MATE plans and archives require the NetworkManager applet. Added Cinnamon guest probes and shared the file chooser and audio tests with LXQt.
+
+- The local `0.3.2-dev.24` worker creates readable system desktop configuration directories under a restrictive umask. The previous LXQt trial installed a readable portal configuration inside a directory accessible only to root. The fix preserves existing directory modes and private user templates. Regression tests also reject redirected parent directories.
+- In `0.3.2-dev.23`, the LXQt X11 profile builds the panel with XEmbed tray, StatusNotifier and volume controls for the selected NetworkManager applet and PipeWire. The plan checks the panel, applet and power management. Only the pinned Breeze icon version can fall back to source in this profile.
+
+- The local `0.3.2-dev.21` preparation checks Portage USE and USE_EXPAND settings, package origin, slot and binary build identity again before the offline merge. The wizard reports downloading, offline comparison, package installation and initramfs creation as separate steps. These changes do not modify the signed Plasma trial.
+
+- The local `0.3.2-dev.20` worker checks the ext4 workspace superblock before preparing or reusing an installation plan. A filesystem marked with errors needs an offline check. The signed `.19` QA package completed a fresh Plasma installation from Minimal with the PipeWire fix applied during preparation. Three disk-only boots, two logout cycles and five SDDM logins passed in VirtualBox.
+
+- Extended the local KDE Plasma 6.7.6 checks to Dolphin, graphical polkit, locking and unlocking, screen sharing, audio loopback and relogin.
+- Backported the upstream PipeWire X11 bell logout fix to the pinned Plasma and LXQt package. The plan requires the patched source build and records the upstream revision and SHA-256. The Portage binary exclusion uses the package name and the package list pins the patched release.
+- Added a separate OpenRC stage3 pin to the shared source verifier. The signature, image size and hashes passed verification for the pinned OpenRC archive. OpenRC installation remains pending.
+- Added explicit workspace selection by the unique `GENTUIX_WORK` ext4 label and verified that its UUID survives the Minimal runtime transition.
+- Added PCI graphics adapter and driver enumeration and the LXQt X11/Openbox reference candidate. The wizard installed LXQt from official Minimal and passed two disk-only logins in VirtualBox, graphical polkit, audio loopback and screen locking. The native LXQt portal and patched PipeWire passed relogin checks with the fixes applied to the installed test VDI. Further reboot qualification is pending.
+- Added the MATE X11/Marco reference candidate. It shares the LightDM, audio, networking and polkit configuration with the Xfce reference. The disk-only qualification is pending.
+- Added the Cinnamon X11 reference candidate with software rendering, XApp/GTK portals and the built-in NetworkManager agent. Preparation and disk boot still need qualification.
+- Added the i3 X11 reference candidate with LightDM, Thunar, dmenu, i3lock and shared PipeWire, polkit and network setup. Disk boot and session qualification are pending.
+- Added progress messages for verifying and extracting the base files and for archiving the prepared system.
+- Configured the LXQt file chooser in the first system XDG config directory used by Gentoo's LXQt session. This lets the portal find the preference before the session exports its desktop name.
+- Included the PipeWire patch and its license in the Minimal preparation runtime. Allowed the pinned Plasma profile to compile stable Ki18n 6.31.0 when the matching binary has rotated off the binhost.
+- Installed Plasma 6.7.6 with `0.3.2-dev.17` from official Gentoo Minimal on an empty VirtualBox VDI. The first boot and a disk-only restart passed SDDM, Wayland, KDE file selection and screen sharing, graphical polkit, Ethernet and AC97 audio loopback.
+- Made the pinned X11 bell patch readable by the Portage build user for Plasma and LXQt. The executor checks access before compiling and rejects older images with inaccessible patch files. The cache uses a new manifest name for both profiles.
+- Added an experimental OpenRC console path with its own signed stage3, Portage profile, verified boot inputs and dhcpcd service. The plan gate rejects mismatched init and stage3 combinations. VM boot qualification is pending.
+- Extended reference settings with German locale and keymaps, independent regional formats and up to three distinct graphical keyboard layouts.
+- Detected and displayed logical and physical disk sector sizes. A geometry change invalidates the previously selected disk.
+- Allowed Plasma to build the exact stable Breeze Icons version after its matching signed binary rotated off the binhost. The resolver reports all unreviewed source transactions together.
+
+- Added the local `0.3.2-dev.7` Xfce 4.20 reference. The shared wizard and executor installed it from official Gentoo Minimal onto a separate VirtualBox VDI. Two disk-only boots passed LightDM login, Xfwm on X11, a polkit prompt, PAM screen locking, GTK portal file selection, Ethernet and PipeWire playback.
+- Added the local `0.3.2-dev.6` GNOME reference profile. The shared wizard and executor installed it from official Gentoo Minimal onto a separate VirtualBox VDI. Two disk-only boots passed GDM login, GNOME Shell with Mutter on Wayland, GNOME portal file selection, Ethernet and PipeWire playback.
+- Added a KDE Plasma 6.7.6 reference candidate in `0.3.2-dev.5` using the existing wizard and executor. The pinned Gentoo Plasma profile completed installation from the official Minimal ISO onto a separate VirtualBox VDI. Two disk-only boots passed SDDM login, KWin Wayland, KDE portal file selection, Ethernet and PipeWire playback.
+- Added `0.3.2-dev.4` console preparation from the wizard. The worker acquires and verifies its pinned Gentoo materials and reuses a private cache on the dedicated workspace volume.
+- Added the experimental `--minimal-console` launch mode, separate preparation progress and regression coverage for source verification and the console approval boundary.
+- Improved diagnostics for mirror failures and kept the download timeout proportional to artifact size.
+- Fixed the plural fallback so that a missing translated form uses both the English rules and the English text. Added a test with an external right-to-left UTF-8 catalogue.
+- Kept the workspace's local Portage trust anchor and unfinished keyrings out of newly prepared system archives.
 - Adopted the Gentuix name and the official `vpui/Gentuix` repository for source, documentation and distribution.
 - Added GitHub Actions for Linux tests and reproducible packages, and staging for signed GitHub Releases.
 

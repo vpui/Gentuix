@@ -130,7 +130,7 @@ find "$app/data" -type f -exec chmod 644 {} +
 
 modules=$stage/modules/$version
 mkdir -p "$modules"
-for driver in vmwgfx e1000 speakup_soft dm-multipath binfmt_misc; do
+for driver in vmwgfx e1000 speakup_soft dm-multipath binfmt_misc vfat nls_cp437 nls_iso8859-1 nls_utf8; do
     drivers=$(modprobe -d "$source" -S "$version" --ignore-install --show-depends "$driver")
     while read -r action path; do
         if [[ $action == insmod && $path == "$source/"*"/$version/"* ]]; then

@@ -118,7 +118,17 @@ static gboolean show_plan(InstallDialog *view, struct json_object *message)
     const char *stable = string_member(target, "stable_id");
     const char *account = string_member(config, "account");
     const char *hostname = string_member(config, "hostname");
-    if (!stable || !size || !required || !account || !hostname ||
+    const char *desktop = string_member(config, "desktop_profile");
+    const char *desktop_name = !g_strcmp0(desktop, "none") ? tr(view->text, "profile.none") :
+                               !g_strcmp0(desktop, "hyprland") ? "Hyprland" :
+                               !g_strcmp0(desktop, "plasma") ? "KDE Plasma" :
+                               !g_strcmp0(desktop, "gnome") ? "GNOME" :
+                               !g_strcmp0(desktop, "xfce") ? "Xfce" :
+                               !g_strcmp0(desktop, "lxqt") ? "LXQt" :
+                               !g_strcmp0(desktop, "mate") ? "MATE" :
+                               !g_strcmp0(desktop, "cinnamon") ? "Cinnamon" :
+                               !g_strcmp0(desktop, "i3") ? "i3" : NULL;
+    if (!stable || !size || !required || !account || !hostname || !desktop_name ||
         g_strcmp0(string_member(plan, "state"), "prepared")) {
         json_object_put(plan);
         return FALSE;
@@ -129,6 +139,7 @@ static gboolean show_plan(InstallDialog *view, struct json_object *message)
     const TranslationField fields[] = {
         {"disk", stable}, {"capacity", capacity}, {"minimum", minimum},
         {"account", account}, {"hostname", hostname},
+        {"desktop", desktop_name},
     };
     g_autofree char *summary = tr_fields(view->text, "install.summary", fields, G_N_ELEMENTS(fields));
     if (!summary) {
@@ -183,8 +194,24 @@ static void read_event(GObject *source, GAsyncResult *result, gpointer data)
     } else if (view->state == RUNNING && !strcmp(event, "finished") &&
                !g_strcmp0(view->digest, string_member(message, "digest"))) {
         finish(view, "install.finished", tr(view->text, "install.restart"));
-    } else if ((view->state == VERIFYING && !strcmp(event, "verifying")) ||
-               (view->state == RUNNING && !strcmp(event, "accepted"))) {
+    } else if (view->state == VERIFYING && !strcmp(event, "verifying")) {
+        set_status(view, "install.verifying");
+        keep_reading = TRUE;
+    } else if (view->state == VERIFYING && !strcmp(event, "preparing")) {
+        const char *stage = string_member(message, "stage");
+        static const char *const stages[] = {
+            "fetch_sources", "fetch_stage3", "fetch_repository", "fetch_kernel",
+            "unpack_sources", "resolve_packages", "fetch_packages", "verify_packages",
+            "merge_packages", "build_initramfs", "archive_system", NULL
+        };
+        if (stage && g_strv_contains(stages, stage)) {
+            g_autofree char *key = g_strconcat("install.", stage, NULL);
+            set_status(view, key);
+            keep_reading = TRUE;
+        } else {
+            finish(view, "install.protocol", NULL);
+        }
+    } else if (view->state == RUNNING && !strcmp(event, "accepted")) {
         keep_reading = TRUE;
     } else if (view->state == RUNNING && !strcmp(event, "progress")) {
         const char *stage = string_member(message, "stage");

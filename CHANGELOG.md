@@ -2,6 +2,7 @@
 
 ## Development
 
+- Local `0.3.2-dev.28` installed LXQt 2.4.0 from Minimal on an empty VirtualBox disk. Super+E opened the home directory in PCManFM-Qt on the new account and after reboot. Two disk-only boots and three SDDM logins passed.
 - Local `0.3.2-dev.28` allows 11 additional source builds for the pinned amd64 LXQt plan. Tests cover each exact Gentoo version, reject other revisions and repositories, and check that the exception stays local to LXQt.
 
 - Local `0.3.2-dev.27` installed Cinnamon 6.6.9 from Minimal after revalidating the prepared archive. Three disk-only boots and four LightDM logins passed in VirtualBox. A direct `systemctl reboot` took about 90 seconds to stop the session. Restarting through Cinnamon completed normally. The guest probe now recognizes Gentoo's libexec session manager.
@@ -9,11 +10,11 @@
 
 - Local `0.3.2-dev.26` fixes a wizard crash when the swap inventory is missing or empty. The disk stays unavailable for installation when the kernel inventory is incomplete. A valid header with no swaps is accepted. Added disk usage and plan validation regression tests.
 
-- Local `0.3.2-dev.25` prepares a private LXQt Openbox template so Super+E launches PCManFM-Qt. The worker checks its digest and mode before disk approval. Existing LXQt material stays separate. The shortcut passed a disk-only restart on a test copy of dev.24. Fresh dev.25 installation still needs qualification.
+- Local `0.3.2-dev.25` prepares a private LXQt Openbox template so Super+E launches PCManFM-Qt. The worker checks its digest and mode before disk approval. Existing LXQt material stays separate. The shortcut passed a disk-only restart on a test copy of dev.24. The fresh account check passed in dev.28.
 - Minimal checks workspace UUID uniqueness in automatic and explicit selection, then repeats the device checks before mounting. MATE plans and archives require the NetworkManager applet. Added Cinnamon guest probes and shared the file chooser and audio tests with LXQt.
 
 - The local `0.3.2-dev.24` worker creates readable system desktop configuration directories under a restrictive umask. The previous LXQt trial installed a readable portal configuration inside a directory accessible only to root. The fix preserves existing directory modes and private user templates. Regression tests also reject redirected parent directories.
-- In `0.3.2-dev.23`, the LXQt X11 profile builds the panel with XEmbed tray, StatusNotifier and volume controls for the selected NetworkManager applet and PipeWire. The plan checks the panel, applet and power management. Only the pinned Breeze icon version can fall back to source in this profile.
+- In `0.3.2-dev.23`, the LXQt X11 profile builds the panel with XEmbed tray, StatusNotifier and volume controls for the selected NetworkManager applet and PipeWire. The plan checks the panel, applet and power management. This version pinned the Breeze icon fallback to 6.31.0.
 
 - The local `0.3.2-dev.21` preparation checks Portage USE and USE_EXPAND settings, package origin, slot and binary build identity again before the offline merge. The wizard reports downloading, offline comparison, package installation and initramfs creation as separate steps. These changes do not modify the signed Plasma trial.
 
@@ -23,7 +24,7 @@
 - Backported the upstream PipeWire X11 bell logout fix to the pinned Plasma and LXQt package. The plan requires the patched source build and records the upstream revision and SHA-256. The Portage binary exclusion uses the package name and the package list pins the patched release.
 - Added a separate OpenRC stage3 pin to the shared source verifier. The signature, image size and hashes passed verification for the pinned OpenRC archive. OpenRC installation remains pending.
 - Added explicit workspace selection by the unique `GENTUIX_WORK` ext4 label and verified that its UUID survives the Minimal runtime transition.
-- Added PCI graphics adapter and driver enumeration and the LXQt X11/Openbox reference candidate. The wizard installed LXQt from official Minimal and passed two disk-only logins in VirtualBox, graphical polkit, audio loopback and screen locking. The native LXQt portal and patched PipeWire passed relogin checks with the fixes applied to the installed test VDI. Further reboot qualification is pending.
+- Added PCI graphics adapter and driver enumeration and the LXQt X11/Openbox reference candidate. The wizard installed LXQt from official Minimal and passed two disk-only logins in VirtualBox, graphical polkit, audio loopback and screen locking. The native LXQt portal and patched PipeWire passed relogin checks with the fixes applied to the installed test VDI.
 - Added the MATE X11/Marco reference candidate. It shares the LightDM, audio, networking and polkit configuration with the Xfce reference. The disk-only qualification is pending.
 - Added the Cinnamon X11 reference candidate with software rendering, XApp/GTK portals and the built-in NetworkManager agent.
 - Added the i3 X11 reference candidate with LightDM, Thunar, dmenu, i3lock and shared PipeWire, polkit and network setup. Disk boot and session qualification are pending.

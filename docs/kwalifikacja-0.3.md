@@ -1,5 +1,17 @@
 # Kwalifikacja konfiguracji Gentoo Installer 0.3.x
 
+## LXQt 2.4.0 i Super+E
+
+22 grudnia 2026. Świeża instalacja z oficjalnego Minimal amd64 `20261129T170102Z` w osobnej VM potwierdziła poprawkę skrótu z `dev.25`. Po pierwszym logowaniu i po restarcie Super+E otworzył katalog domowy. [Sonda](../tests/lxqt/shortcut.sh) sprawdziła aktywne okno X11 i potwierdziła, że jego proces uruchomił `/usr/bin/pcmanfm-qt`. Konto otrzymało konfigurację przy tworzeniu. Nie wymagało ręcznego kopiowania pliku ani przeładowywania Openboxa.
+
+- **Środowisko.** VirtualBox, 1 vCPU, 3072 MiB RAM, VMSVGA bez 3D, UEFI, NAT, AC97 z wyłączonym wejściem hosta. Pusty cel 40 GiB i osobny wolumin roboczy ext4 48 GiB. Użyto lokalnych kopii stage3, DIGESTS, drzewa Gentoo i pakietu jądra. Pakiety instalatora podpisano lokalnie do testów.
+- **Plan.** W `dev.27` kontrola zatrzymała przygotowanie przed zapisem na celu. Portage wybrało 11 dodatkowych ebuildów. Sprawdzono oznaczenie stabilności amd64 i porównano sumy SHA-256 każdego ebuilda w VM z przypiętym drzewem `06950562eaa70c506f4058308c71f2f24010aba4`. W `dev.28` dopuszczono te wersje w profilu LXQt. Powtórzenie z Minimal na zachowanym woluminie roboczym dało zgodne plany online i offline. Wykonano 178 operacji, w tym 155 binarnych i 23 ze źródeł.
+- **Instalacja.** Ten sam kreator `0.3.2-dev.28` przygotował i zweryfikował archiwum, a następnie zainstalował system na pustym VDI. Sprawdzono systemd, GPT, ESP, ext4, jądro `6.18.65-gentoo-dist-bin` i GRUB EFI. Po odłączeniu ISO i roboczego VDI przeszły dwa rozruchy z celu i trzy logowania SDDM do LXQt na X11. UUID partycji głównej odpowiadał dziennikowi formatowania, identyfikator rozruchu zmienił się po restarcie, a plik testowy zachował treść.
+- **Openbox.** W przygotowanym systemie `/etc/skel/.config/openbox/rc.xml` miał tryb 0600, a katalog 0700. Na nowym koncie właścicielem obu był użytkownik i tryby pozostały takie same. Przed restartem i po nim plik użytkownika miał sumę SHA-256 `8b3a91d721c1d72a4c97c4f166a836744f8a239c755f58b64dadec9458f450c2`. Suma oryginalnego `/etc/xdg/openbox/rc.xml` pozostała zgodna z pakietem.
+- **Sesja.** Sprawdzono QTerminal, aplet NetworkManager na panelu, Ethernet, HTTPS i blokadę z uwierzytelnieniem. Przed restartem i po nim potwierdzono graficzne polkit i wybór pliku przez natywny portal LXQt, w tym wywołanie D-Bus i zawartość pliku. Zmieniły się identyfikator sesji i PID PipeWire po wylogowaniu. Załadowany moduł dzwonka X11 odpowiadał sumie z kompilacji, a cztery pomiary wykryły sygnał 997 Hz na monitorze wyjścia AC97. Po wylogowaniu stwierdzono dwa wywołania obsługi dzwonka bez wykrytej awarii w sprawdzonych dziennikach.
+
+[Procedura testu](../tests/lxqt/README.md). XScreenSaver 6.12 nadal ostrzega o starej wersji. Próba nie obejmuje startu od pustego cache, dwóch vCPU ani sprzętu fizycznego.
+
 ## Cinnamon 6.6.9
 
 21–22 grudnia 2026. Lokalny pakiet QA `0.3.2-dev.27` zainstalował Gentoo z kreatora GTK uruchomionego na oficjalnym Minimal amd64 `20261129T170102Z`. Próba obejmowała VirtualBox 7.2.22, 1 vCPU, 3072 MiB RAM, VMSVGA bez 3D, NAT i AC97 z wyłączonym wejściem hosta. Celem był pusty VDI 40 GiB. Osobny VDI 48 GiB zawierał wolumin ext4 `GENTUIX_WORK` i lokalne kopie stage3, DIGESTS, repozytorium i pakietu jądra.
@@ -17,7 +29,7 @@
 
 Na dysku różnicowym z systemem zainstalowanym przez `dev.24` odtworzono błąd Openboxa. Super+E wywoływał nieobecny `kfmclient`. W gościu wykonano funkcję generującą konfigurację z `dev.25` na domyślnym pliku Openbox 3.6.1-r11. Wynik trafił na konto testowe w `~/.config/openbox/rc.xml` z trybem 0600 w katalogu 0700. Suma SHA-256 pliku pakietu pozostała bez zmian. Po przeładowaniu Openboxa oraz po miękkim restarcie i ponownym logowaniu przez SDDM skrót otworzył katalog domowy. X11 potwierdził klasę okna `pcmanfm-qt`.
 
-Użyto VirtualBox, UEFI, VMSVGA, 1 vCPU, 3072 MiB i samego VDI. Sieć i dźwięk były odłączone. Ten test obejmuje istniejącą sesję. W nowej instalacji preparer tworzy szablon w `/etc/skel`, a wykonawca sprawdza jego sumę, właściciela i tryb w archiwum. Nazwa manifestu LXQt zawiera prefiks sumy szablonu. Starsze materiały pozostają na woluminie. Nadal trzeba potwierdzić utworzenie nowego konta z tym szablonem w pełnej instalacji z Minimal. [Procedura](../tests/lxqt/README.md).
+Użyto VirtualBox, UEFI, VMSVGA, 1 vCPU, 3072 MiB i samego VDI. Sieć i dźwięk były odłączone. Ten test obejmuje istniejącą sesję. W nowej instalacji preparer tworzy szablon w `/etc/skel`, a wykonawca sprawdza jego sumę, właściciela i tryb w archiwum. Nazwa manifestu LXQt zawiera prefiks sumy szablonu. Starsze materiały pozostają na woluminie. Utworzenie nowego konta z tym szablonem potwierdziła [kolejna próba z Minimal](#lxqt-240-i-supere). [Procedura](../tests/lxqt/README.md).
 
 ## LXQt 2.4.0, 14 grudnia 2026
 

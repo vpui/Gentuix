@@ -26,6 +26,8 @@ trap 'exit 1' HUP INT TERM
 modprobe vmwgfx
 udevadm settle --timeout=10
 [ -c /dev/dri/card0 ] || { echo 'No DRM device for Xorg.'; exit 1; }
+# Give the chroot its own root entry in /proc/self/mountinfo.
+mount --bind "$root" "$root"
 # These mounts exist only in this launcher and its children.
 mount --rbind /dev "$root/dev"
 for system_directory in proc sys run/udev; do
@@ -33,6 +35,25 @@ for system_directory in proc sys run/udev; do
     mount -o remount,bind,ro "$root/$system_directory"
 done
 mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$root/tmp"
+
+reference=/opt/gentoo-compact/reference
+if [ -f "$reference/settings.json" ]; then
+    socket=/run/gentoo-installer/wizard.sock
+    mkdir -m 0755 /run/gentoo-installer
+    mkdir "$root/run/gentuix-workspace"
+    (umask 077; exec python3 -EsB "$reference/tools/minimal-reference.py" serve) \
+        </dev/null >/run/gentuix-reference.log 2>&1 &
+    worker=$!
+    for attempt in $(seq 1 30); do
+        kill -0 "$worker" || break
+        [ ! -S "$socket" ] || break
+        sleep 1
+    done
+    [ -S "$socket" ] || { echo 'The reference worker did not start. See /run/gentuix-reference.log.'; exit 1; }
+    mkdir "$root/run/gentoo-installer"
+    mount --bind /run/gentoo-installer "$root/run/gentoo-installer"
+    mount -o remount,bind,ro "$root/run/gentoo-installer"
+fi
 
 if [ -d /run/NetworkManager ]; then
     # Bind the directory so atomic resolver updates remain visible in the chroot.

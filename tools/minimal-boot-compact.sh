@@ -7,8 +7,8 @@ umask 077
 die() { printf 'Gentoo Minimal: %s\n' "$*" >&2; exit 1; }
 
 case "${1:-}:$#" in
-    boot:1|verify:1) ;;
-    *) die 'Użycie: minimal-boot-compact.sh boot | verify' ;;
+    boot:1|verify:1|install:3|install-console:3) ;;
+    *) die 'Użycie: minimal-boot-compact.sh boot | verify | [install | install-console] TARGET UUID_LUB_AUTO' ;;
 esac
 [[ $EUID -eq 0 && $(uname -m) == x86_64 ]] ||
     die 'Wymagany jest root na oficjalnym Minimal amd64.'
@@ -37,7 +37,16 @@ require_optical_guest() {
     [[ -n $devices ]] && awk '$0 != "loop" && $0 != "rom" { exit 1 }' <<< "$devices" ||
         die 'Na czas tej kwalifikacji odłącz wszystkie dyski zapisywalne od VM.'
 }
-require_optical_guest
+reference=()
+console=()
+if [[ $1 == install-console ]]; then console=(--prepare-console); fi
+if [[ $1 == install* ]]; then
+    workspace_uuid=$(python3 -EsB "$tools_dir/minimal-reference.py" check "$2" "$3" \
+        --print-workspace-uuid "${console[@]}")
+    reference=(--reference "$2" "$workspace_uuid" "${console[@]}")
+else
+    require_optical_guest
+fi
 available=$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo)
 [[ $available =~ ^[0-9]+$ && $available -ge 1572864 ]] ||
     die 'Przed zmianą jądra wymagane jest co najmniej 1536 MiB dostępnej pamięci.'
@@ -52,11 +61,12 @@ if [[ -f $recipe && ! -L $recipe ]]; then
     for tool in python3 localedef depmod; do
         command -v "$tool" >/dev/null || die "Brakuje narzędzia $tool w oficjalnym Minimal."
     done
-    python3 -I "$tools_dir/minimal-runtime/assemble.py" "$recipe" "$tools_dir/.." "$staged" ||
+    python3 -I "$tools_dir/minimal-runtime/assemble.py" "$recipe" "$tools_dir/.." "$staged" "${reference[@]}" ||
         die 'Nie udało się przygotować zweryfikowanego runtime z plików Gentoo.'
     # The assembler matches the whole kernel to the authenticated recipe before staging it.
     kernel_pin=
 else
+    [[ $1 != install* ]] || die 'Tryb instalacji wymaga pakietu Minimal z recepturą.'
     for name in gentoo gentoo.igz SHA256SUMS; do
         [[ -f $input/$name && ! -L $input/$name ]] ||
             die 'Brakuje małego runtime. Rozpakuj i zweryfikuj wariant pakietu minimal-x86_64.'
@@ -82,7 +92,11 @@ fi
     sha256sum --strict -c SHA256SUMS
 ) || die 'Kontrola małego runtime zakończyła się błędem.'
 printf 'Aktywny nośnik Minimal: %s. Weryfikacja małego runtime zakończona.\n' "$medium"
-[[ $1 == boot ]] || exit 0
-require_optical_guest
+[[ $1 != verify ]] || exit 0
+if [[ $1 == install* ]]; then
+    python3 -EsB "$tools_dir/minimal-reference.py" check "$2" "$workspace_uuid" "${console[@]}"
+else
+    require_optical_guest
+fi
 printf 'Przekazuję sterowanie do jądra graficznego. Kreator otworzy się automatycznie.\n'
 "$tools_dir/minimal-kexec-probe" --compact "$staged"

@@ -310,6 +310,325 @@ static void hyprland_policy(Fixture *fixture, gconstpointer unused)
     refuses(fixture, PREPARED_POLICY);
 }
 
+static struct json_object *add_desktop_package_rows(Fixture *fixture, struct json_object *resolution,
+                                                    const char *const rows[][3], guint count)
+{
+    struct json_object *packages = json_object_new_array();
+    g_autoptr(GString) manifest = g_string_new(NULL);
+    for (guint i = 0; i < count; ++i) {
+        struct json_object *package = json_object_new_object();
+        set_string(package, "atom", rows[i][0]);
+        set_string(package, "source", rows[i][1]);
+        set_string(package, "use", rows[i][2]);
+        json_object_array_add(packages, package);
+        g_string_append_printf(manifest, "%s\t%s\t%s\n", rows[i][0], rows[i][1], rows[i][2]);
+    }
+    json_object_object_add(resolution, "packages", packages);
+    g_free(fixture->manifest);
+    fixture->facts.verified_resolution_sha256 = fixture->manifest =
+        g_compute_checksum_for_string(G_CHECKSUM_SHA256, manifest->str, manifest->len);
+    set_string(resolution, "manifest_sha256", fixture->manifest);
+    return packages;
+}
+
+static void openrc_console_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *stage3 = part(part(fixture->plan, "artifacts"), "stage3");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    const char *const rows[][3] = {
+        {"=net-misc/dhcpcd-10.5.2", "binary", "ipv6 udev"},
+        {"=sys-apps/openrc-0.64", "stage3", ""},
+        {"=sys-kernel/installkernel-68-r1", "binary", "dracut"},
+    };
+    set_string(configuration, "init", "openrc");
+    set_string(configuration, "profile", "default/linux/amd64/23.0/desktop");
+    refuses(fixture, PREPARED_ARTIFACTS);
+    set_string(stage3, "filename", "stage3-amd64-desktop-openrc-20261122T164601Z.tar.xz");
+    refuses(fixture, PREPARED_POLICY);
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 2), "use", "dracut systemd");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(configuration, "desktop_profile", "plasma");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
+static void regional_preferences(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    set_string(configuration, "system_language", "en_US.UTF-8");
+    set_string(configuration, "regional_formats", "de_DE.UTF-8");
+    set_string(configuration, "console_keymap", "de");
+    set_string(configuration, "graphical_keymaps", "pl,de,us");
+    set_string(configuration, "timezone", "Europe/Berlin");
+    accepts(fixture, NULL);
+    set_string(configuration, "graphical_keymaps", "de,pl,de");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
+static void add_pipewire_bell_patch(struct json_object *resolution)
+{
+    struct json_object *patches = json_object_new_array();
+    struct json_object *patch = json_object_new_object();
+    set_string(patch, "atom", "=media-video/pipewire-1.6.9");
+    set_string(patch, "revision", "dc117ab7ea0711334b5fe4c3f7db409b3a962985");
+    set_string(patch, "sha256", "47716e4142d428106f3cef4f3b4641a51dd71b2bd9ca21dd5882c0566968c0f3");
+    json_object_array_add(patches, patch);
+    json_object_object_add(resolution, "patches", patches);
+}
+
+static void plasma_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    set_string(configuration, "desktop_profile", "plasma");
+    set_string(configuration, "desktop_variant", "sddm-wayland-vmsvga");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "profile", "default/linux/amd64/23.0/desktop/plasma/systemd");
+    refuses(fixture, PREPARED_POLICY);
+
+    const char *const rows[][3] = {
+        {"=gui-apps/sddm-0.21.0_p20260819-r1", "binary", "systemd"},
+        {"=kde-apps/dolphin-26.08.3", "binary", "handbook semantic-desktop"},
+        {"=kde-plasma/kscreenlocker-6.7.6", "binary", ""},
+        {"=kde-plasma/kwin-6.7.6-r1", "binary", "lock screencast systemd"},
+        {"=kde-plasma/plasma-meta-6.7.6", "source", "sddm systemd"},
+        {"=kde-plasma/plasma-workspace-6.7.6-r1", "binary", "systemd"},
+        {"=kde-plasma/polkit-kde-agent-6.7.6", "binary", ""},
+        {"=kde-plasma/xdg-desktop-portal-kde-6.7.6", "binary", ""},
+        {"=media-video/pipewire-1.6.9", "source", "X sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+    };
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    refuses(fixture, PREPARED_POLICY);
+    add_pipewire_bell_patch(resolution);
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 8), "source", "binary");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 8), "source", "source");
+    set_string(json_object_array_get_idx(packages, 3), "use", "lock systemd");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 3), "use", "lock screencast systemd");
+    json_object_array_del_idx(packages, 6, 1);
+    refuses(fixture, PREPARED_POLICY);
+}
+
+static void gnome_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    set_string(configuration, "desktop_profile", "gnome");
+    set_string(configuration, "desktop_variant", "gdm-wayland-vmsvga");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "profile", "default/linux/amd64/23.0/desktop/gnome/systemd");
+    refuses(fixture, PREPARED_POLICY);
+
+    const char *const rows[][3] = {
+        {"=gnome-base/gdm-50.3-r2", "binary", "systemd"},
+        {"=gnome-base/gnome-48.0", "source", ""},
+        {"=gnome-base/gnome-session-50.1", "binary", "systemd"},
+        {"=gnome-base/gnome-shell-50.6", "binary", "networkmanager pipewire systemd"},
+        {"=gnome-base/nautilus-49.6-r2", "binary", "gnome"},
+        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=sys-apps/xdg-desktop-portal-gnome-50.0", "binary", "wayland"},
+        {"=x11-wm/mutter-50.6", "binary", "screencast systemd"},
+    };
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 8), "use", "systemd");
+    refuses(fixture, PREPARED_POLICY);
+}
+
+static void xfce_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    set_string(configuration, "desktop_profile", "xfce");
+    set_string(configuration, "desktop_variant", "gdm-wayland-vmsvga");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "desktop_variant", "lightdm-x11-vmsvga");
+    refuses(fixture, PREPARED_POLICY);
+
+    const char *const rows[][3] = {
+        {"=gnome-extra/polkit-gnome-0.105-r2", "binary", ""},
+        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
+        {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
+        {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
+        {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
+        {"=xfce-base/xfce4-meta-4.20", "source", "editor pulseaudio upower"},
+        {"=xfce-base/xfce4-session-4.20.4", "binary", "X policykit xscreensaver"},
+        {"=xfce-base/xfwm4-4.20.0", "binary", "opengl"},
+        {"=xfce-extra/xfce4-screensaver-4.20.2", "binary", "X locking pam systemd"},
+    };
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 5), "use", "X systemd");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 5), "use", "X non-root systemd");
+    set_string(json_object_array_get_idx(packages, 10), "use", "X locking systemd");
+    refuses(fixture, PREPARED_POLICY);
+}
+
+static void lxqt_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    set_string(configuration, "desktop_profile", "lxqt");
+    set_string(configuration, "desktop_variant", "sddm-x11-openbox-vmsvga");
+    refuses(fixture, PREPARED_POLICY);
+
+    const char *const rows[][3] = {
+        {"=gnome-extra/nm-applet-1.36.0", "binary", ""},
+        {"=gui-apps/sddm-0.21.0_p20260819-r1", "binary", "systemd"},
+        {"=gui-libs/xdg-desktop-portal-lxqt-1.4.0", "binary", ""},
+        {"=lxqt-base/lxqt-meta-2.4.0", "source", "policykit powermanagement sddm"},
+        {"=lxqt-base/lxqt-panel-2.4.1-r2", "source", "pulseaudio statusnotifier tray volume"},
+        {"=lxqt-base/lxqt-policykit-2.4.0", "binary", ""},
+        {"=lxqt-base/lxqt-session-2.4.0", "binary", "udev"},
+        {"=media-video/pipewire-1.6.9", "source", "X sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
+        {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
+        {"=x11-misc/pcmanfm-qt-2.4.1", "binary", ""},
+        {"=x11-misc/xscreensaver-6.12-r2", "source", "X locking pam systemd"},
+        {"=x11-terms/qterminal-2.4.0", "binary", ""},
+        {"=x11-wm/openbox-3.6.1-r11", "binary", ""},
+    };
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    refuses(fixture, PREPARED_POLICY);
+    add_pipewire_bell_patch(resolution);
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 4), "use", "pulseaudio statusnotifier volume");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 4), "use", "pulseaudio statusnotifier tray volume");
+    set_string(json_object_array_get_idx(packages, 3), "use", "policykit sddm");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 3), "use", "policykit powermanagement sddm");
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 7), "source", "binary");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 7), "source", "source");
+    set_string(json_object_array_get_idx(packages, 3), "use", "policykit powermanagement sddm window-manager");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 3), "use", "policykit powermanagement sddm");
+    set_string(json_object_array_get_idx(packages, 12), "use", "X locking systemd");
+    refuses(fixture, PREPARED_POLICY);
+}
+
+static void mate_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    set_string(configuration, "desktop_profile", "mate");
+    set_string(configuration, "desktop_variant", "lightdm-x11-vmsvga");
+    refuses(fixture, PREPARED_POLICY);
+
+    const char *const rows[][3] = {
+        {"=gnome-extra/nm-applet-1.36.0", "binary", "modemmanager"},
+        {"=mate-base/caja-1.28.0-r3", "binary", ""},
+        {"=mate-base/mate-1.28.0", "binary", "base extras"},
+        {"=mate-base/mate-session-manager-1.28.0-r1", "binary", "systemd"},
+        {"=mate-extra/mate-polkit-1.28.1-r2", "binary", ""},
+        {"=mate-extra/mate-screensaver-1.28.0", "binary", "X pam systemd"},
+        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
+        {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
+        {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
+        {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
+        {"=x11-terms/mate-terminal-1.28.1", "binary", ""},
+        {"=x11-wm/marco-1.28.1-r2", "binary", "startup-notification"},
+    };
+    /* Rebuild a valid manifest without nm-applet. */
+    add_desktop_package_rows(fixture, resolution, rows + 1, G_N_ELEMENTS(rows) - 1);
+    refuses(fixture, PREPARED_POLICY);
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 5), "use", "X systemd");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 5), "use", "X pam systemd");
+    set_string(configuration, "init", "openrc");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
+static void cinnamon_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    set_string(configuration, "desktop_profile", "cinnamon");
+    set_string(configuration, "desktop_variant", "lightdm-x11-vmsvga");
+    refuses(fixture, PREPARED_POLICY);
+
+    const char *const rows[][3] = {
+        {"=gnome-extra/cinnamon-6.6.9", "source", "networkmanager"},
+        {"=gnome-extra/cinnamon-screensaver-6.6.1", "source", "systemd"},
+        {"=gnome-extra/cinnamon-session-6.6.4", "source", "systemd"},
+        {"=gnome-extra/nemo-6.6.4", "source", ""},
+        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
+        {"=sys-apps/xdg-desktop-portal-xapp-1.1.3", "binary", ""},
+        {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
+        {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
+        {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
+        {"=x11-terms/gnome-terminal-3.58.0", "source", "X"},
+        {"=x11-wm/muffin-6.6.3", "source", "introspection systemd"},
+    };
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 0), "use", "networkmanager wayland");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 0), "use", "networkmanager");
+    set_string(json_object_array_get_idx(packages, 2), "use", "");
+    refuses(fixture, PREPARED_POLICY);
+}
+
+static void i3_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    set_string(configuration, "desktop_profile", "i3");
+    set_string(configuration, "desktop_variant", "lightdm-x11-vmsvga");
+    refuses(fixture, PREPARED_POLICY);
+
+    const char *const rows[][3] = {
+        {"=gnome-extra/nm-applet-1.36.0", "binary", ""},
+        {"=gnome-extra/polkit-gnome-0.105-r2", "binary", ""},
+        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
+        {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
+        {"=x11-misc/dmenu-5.4", "binary", ""},
+        {"=x11-misc/i3lock-2.16", "source", ""},
+        {"=x11-misc/i3status-2.15", "source", "pulseaudio"},
+        {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
+        {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
+        {"=x11-terms/xfce4-terminal-1.2.0-r1", "binary", "X"},
+        {"=x11-wm/i3-4.25.1", "binary", ""},
+        {"=xfce-base/thunar-4.20.10", "source", ""},
+    };
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    set_string(json_object_array_get_idx(packages, 13), "use", "trash-panel-plugin");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 13), "use", "");
+    set_string(json_object_array_get_idx(packages, 7), "atom", "=x11-misc/i3lock-2.15");
+    refuses(fixture, PREPARED_POLICY);
+}
+
 static void rejects_replayed_approval(Fixture *fixture, gconstpointer unused)
 {
     (void)unused;
@@ -376,7 +695,16 @@ int main(int argc, char **argv)
     g_test_add("/prepared/capacity", Fixture, NULL, setup, rejects_capacity, teardown);
     g_test_add("/prepared/stale-artifact-and-closure", Fixture, NULL, setup, rejects_unverified_artifacts, teardown);
     g_test_add("/prepared/package-policy", Fixture, NULL, setup, rejects_policy_conflict, teardown);
+    g_test_add("/prepared/openrc-console-policy", Fixture, NULL, setup, openrc_console_policy, teardown);
+    g_test_add("/prepared/regional-preferences", Fixture, NULL, setup, regional_preferences, teardown);
     g_test_add("/prepared/hyprland-policy", Fixture, NULL, setup, hyprland_policy, teardown);
+    g_test_add("/prepared/plasma-policy", Fixture, NULL, setup, plasma_policy, teardown);
+    g_test_add("/prepared/gnome-policy", Fixture, NULL, setup, gnome_policy, teardown);
+    g_test_add("/prepared/xfce-policy", Fixture, NULL, setup, xfce_policy, teardown);
+    g_test_add("/prepared/lxqt-policy", Fixture, NULL, setup, lxqt_policy, teardown);
+    g_test_add("/prepared/mate-policy", Fixture, NULL, setup, mate_policy, teardown);
+    g_test_add("/prepared/cinnamon-policy", Fixture, NULL, setup, cinnamon_policy, teardown);
+    g_test_add("/prepared/i3-policy", Fixture, NULL, setup, i3_policy, teardown);
     g_test_add("/prepared/approval-replay", Fixture, NULL, setup, rejects_replayed_approval, teardown);
     g_test_add("/prepared/invalid-worker-material", Fixture, NULL, setup, rejects_invalid_material, teardown);
     return g_test_run();

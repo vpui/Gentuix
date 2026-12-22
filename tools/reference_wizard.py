@@ -7,6 +7,7 @@ import stat
 import struct
 from pathlib import Path
 
+from reference_profiles import online_material
 from reference_storage import Refusal, read, sys_block
 
 
@@ -62,11 +63,16 @@ def preferences(values):
         raise Refusal("The wizard must supply all installation options in this protocol version.")
     if any(not isinstance(value, str) or len(value) > 255 for value in values.values()):
         raise Refusal("The wizard supplied an invalid option value.")
-    changes = [key for key, value in FIXED_OPTIONS.items() if values[key] != value]
+    desktop, init = values["desktop_profile"], values["init"]
+    if not online_material(desktop, init) and (desktop, init) != ("hyprland", "systemd"):
+        raise Refusal("The selected desktop and init have no executable reference profile.")
+    changes = [key for key, value in FIXED_OPTIONS.items()
+               if key not in {"desktop_profile", "init"} and (desktop == "hyprland" or not key.startswith("hypr_"))
+               and values[key] != value]
     if changes:
-        raise Refusal("The prepared Hyprland reference does not implement these selections: " +
+        raise Refusal("The selected reference profile does not implement these settings: " +
                       ", ".join(f"{key} (required: {FIXED_OPTIONS[key] or 'empty'})" for key in changes))
-    return {key: values[key] for key in PREFERENCES}
+    return {key: values[key] for key in PREFERENCES | {"desktop_profile", "init"}}
 
 
 def verify_selection(selection, disk):

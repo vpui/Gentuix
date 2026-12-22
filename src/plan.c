@@ -46,6 +46,10 @@ static void add_disk(struct json_object *root, const Disk *disk, const char *sel
     g_autofree char *current = disk_fingerprint(disk);
     json_object_object_add(entry, "selection_matches_current", json_object_new_boolean(!g_strcmp0(current, selection)));
     json_object_object_add(entry, "size_bytes", json_object_new_uint64(disk->size_bytes));
+    json_object_object_add(entry, "logical_sector_bytes", disk->logical_sector_bytes ?
+                           json_object_new_uint64(disk->logical_sector_bytes) : NULL);
+    json_object_object_add(entry, "physical_sector_bytes", disk->physical_sector_bytes ?
+                           json_object_new_uint64(disk->physical_sector_bytes) : NULL);
     json_object_object_add(entry, "partitions", string_list(disk->partitions));
     json_object_object_add(entry, "currently_in_use", (disk->in_use || disk->use_known) ? json_object_new_boolean(disk->in_use) : NULL);
     json_object_object_add(entry, "live_origin_protection_verified", NULL);

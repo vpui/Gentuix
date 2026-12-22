@@ -1,5 +1,6 @@
 """Read and recheck Linux storage state for the isolated reference worker."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -24,6 +25,19 @@ class Refusal(RuntimeError):
 def run(*args, capture=False, **kwargs):
     return subprocess.run(args, check=True, env=SAFE_ENV, text=True,
                           stdout=subprocess.PIPE if capture else None, **kwargs)
+
+
+def lock(path, stack):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    fd = os.open(path, flags, 0o600)
+    stack.callback(os.close, fd)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+        raise Refusal("The lock path is not protected.")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        raise Refusal("Another operation is using this workspace or target.") from error
 
 
 def read(path):
@@ -138,7 +152,22 @@ def workspace_mount(workspace, records):
         raise Refusal("Specify the root of a dedicated, writable ext4 workspace mount.")
     if not (SYS_BLOCK / matches[0].number).exists():
         raise Refusal("The dedicated workspace does not have a resolvable block backing.")
+    device = (DEV_BLOCK / matches[0].number).resolve(strict=True)
+    with device.open("rb", buffering=0) as backing:
+        info = os.fstat(backing.fileno())
+        if not stat.S_ISBLK(info.st_mode) or device_number(info) != matches[0].number:
+            raise Refusal("The backing device of the preparation workspace changed.")
+        check_ext4_workspace_state(backing.fileno())
     return matches[0]
+
+
+def check_ext4_workspace_state(fd):
+    # s_magic and s_state are adjacent little-endian fields in the primary superblock.
+    fields = os.pread(fd, 4, 1024 + 0x38)
+    if len(fields) != 4 or fields[:2] != b"\x53\xef":
+        raise Refusal("The preparation workspace ext4 superblock could not be verified.")
+    if int.from_bytes(fields[2:], "little") & 0x0002:
+        raise Refusal("The preparation workspace has ext4 errors. Unmount it and check it with e2fsck before retrying.")
 
 
 def check_in_use(number, directory, protected):

@@ -33,10 +33,11 @@ GArray *validate_config(const InstallConfig *config, const DesktopProfile *profi
 
     if (!g_str_equal(hardware->arch, "x86_64"))
         issue(issues, "issue.arch", PAGE_HARDWARE, TRUE);
-    if (!matches(config, OPT_HOST, "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"))
+    if (!matches(config, OPT_HOST, "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"))
         issue(issues, "issue.hostname", PAGE_BASE, TRUE);
+    const gchar *const reserved_accounts[] = {"root", "bin", "daemon", "nobody", "portage", NULL};
     if (!matches(config, OPT_ACCOUNT, "^[a-z_][a-z_0-9-]{0,30}$") ||
-        equals(config, OPT_ACCOUNT, "root"))
+        g_strv_contains(reserved_accounts, config_get(config, OPT_ACCOUNT)))
         issue(issues, "issue.account", PAGE_BASE, TRUE);
     if (!equals(config, OPT_LIBC, "glibc") || !equals(config, OPT_STAGE3, "auto") ||
         !equals(config, OPT_PORTAGE_PROFILE, "auto"))

@@ -42,3 +42,16 @@ jobs:
           for archive in dist/*.tar.gz; do
             cmp "$archive" "$work/$source_bundle/dist/${archive##*/}"
           done
+      - name: Run C tests with address and undefined behavior sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          version=$(cat VERSION)
+          source_bundle=gentoo-installer-$version-source
+          tar -xzf "dist/$source_bundle.tar.gz" -C "$work"
+          mkdir "$work/$source_bundle/build"
+          make -C "$work/$source_bundle" -j2 check CC=gcc \
+            CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined'

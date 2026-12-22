@@ -44,10 +44,57 @@ static void free_disk(gpointer data)
     g_free(disk);
 }
 
-static GHashTable *mounted_devices(gboolean *known)
+static void free_graphics_device(gpointer data)
+{
+    GraphicsDevice *device = data;
+    g_free(device->address);
+    g_free(device->vendor_id);
+    g_free(device->device_id);
+    g_free(device->driver);
+    g_free(device);
+}
+
+static int compare_graphics_devices(gconstpointer a, gconstpointer b)
+{
+    const GraphicsDevice *left = *(GraphicsDevice *const *)a;
+    const GraphicsDevice *right = *(GraphicsDevice *const *)b;
+    return g_strcmp0(left->address, right->address);
+}
+
+GPtrArray *hardware_probe_graphics(const char *devices_directory)
+{
+    GPtrArray *graphics = g_ptr_array_new_with_free_func(free_graphics_device);
+    GDir *directory = g_dir_open(devices_directory, 0, NULL);
+    if (!directory)
+        return graphics;
+
+    const char *address;
+    while ((address = g_dir_read_name(directory))) {
+        g_autofree char *device_path = g_build_filename(devices_directory, address, NULL);
+        g_autofree char *class_code = read_text(device_path, "class");
+        char *end = NULL;
+        guint64 pci_class = g_ascii_strtoull(class_code, &end, 16);
+        if (*end || (pci_class >> 16) != 0x03)
+            continue;
+
+        GraphicsDevice *device = g_new0(GraphicsDevice, 1);
+        device->address = g_strdup(address);
+        device->vendor_id = read_text(device_path, "vendor");
+        device->device_id = read_text(device_path, "device");
+        g_autofree char *driver_path = g_build_filename(device_path, "driver", NULL);
+        g_autofree char *driver_link = g_file_read_link(driver_path, NULL);
+        device->driver = driver_link ? g_path_get_basename(driver_link) : NULL;
+        g_ptr_array_add(graphics, device);
+    }
+    g_dir_close(directory);
+    g_ptr_array_sort(graphics, compare_graphics_devices);
+    return graphics;
+}
+
+GHashTable *hardware_probe_usage(const char *proc_directory, gboolean *known)
 {
     GHashTable *devices = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    g_autofree char *mounts = read_text("/proc/self", "mountinfo");
+    g_autofree char *mounts = read_text(proc_directory, "self/mountinfo");
     g_auto(GStrv) lines = g_strsplit(mounts, "\n", -1);
     *known = FALSE;
     for (guint i = 0; lines[i]; ++i) {
@@ -63,18 +110,32 @@ static GHashTable *mounted_devices(gboolean *known)
             g_hash_table_add(devices, g_strdup(fields[2]));
     }
 
-    g_autofree char *swaps = read_text("/proc", "swaps");
+    g_autofree char *swaps = read_text(proc_directory, "swaps");
     g_auto(GStrv) swap_lines = g_strsplit(swaps, "\n", -1);
-    if (!g_str_has_prefix(swaps, "Filename"))
+    /* An unreadable or empty file has no header. Only a valid header
+     * followed by zero rows means we know there is no active swap. */
+    if (!swap_lines[0])
         *known = FALSE;
-    for (guint i = 1; swap_lines[i]; ++i) {
-        char *end = strpbrk(swap_lines[i], " \t");
-        if (end)
-            *end = '\0';
-        if (g_str_has_prefix(swap_lines[i], "/dev/")) {
-            g_autofree char *base = g_path_get_basename(swap_lines[i]);
-            g_hash_table_add(devices, g_strdup(base));
+    for (guint i = 0; swap_lines[i]; ++i) {
+        static const char *const header[] = {"Filename", "Type", "Size", "Used", "Priority"};
+        char *state = NULL;
+        char *source = strtok_r(swap_lines[i], " \t", &state);
+        guint count = 0;
+        for (char *field = source; field; field = strtok_r(NULL, " \t", &state)) {
+            if (i == 0 && (count >= G_N_ELEMENTS(header) || !g_str_equal(field, header[count])))
+                *known = FALSE;
+            ++count;
         }
+        if (count != G_N_ELEMENTS(header)) {
+            *known = FALSE;
+            continue;
+        }
+        if (i == 0)
+            continue;
+        if (!g_path_is_absolute(source))
+            *known = FALSE;
+        else if (g_str_has_prefix(source, "/dev/"))
+            g_hash_table_add(devices, g_path_get_basename(source));
     }
     return devices;
 }
@@ -132,7 +193,11 @@ static Disk *probe_disk(const char *name, GHashTable *mounted, gboolean mount_us
     disk->name = g_strdup(name);
     disk->by_id = disk_aliases(name);
     disk->use_known = mount_use_known;
-    disk->size_bytes = number(root, "size") * 512;
+    guint64 sectors = number(root, "size");
+    if (sectors <= G_MAXUINT64 / 512)
+        disk->size_bytes = sectors * 512;
+    disk->logical_sector_bytes = number(root, "queue/logical_block_size");
+    disk->physical_sector_bytes = number(root, "queue/physical_block_size");
     disk->read_only = number(root, "ro") != 0;
     disk->removable = number(root, "removable") != 0;
     disk->device_number = read_text(root, "dev");
@@ -175,6 +240,7 @@ Hardware *hardware_probe(void)
 {
     Hardware *hardware = g_new0(Hardware, 1);
     hardware->disks = g_ptr_array_new_with_free_func(free_disk);
+    hardware->graphics = hardware_probe_graphics("/sys/bus/pci/devices");
     struct utsname info;
     gboolean have_uname = uname(&info) == 0;
     hardware->arch = g_strdup(have_uname ? info.machine : "");
@@ -186,7 +252,7 @@ Hardware *hardware_probe(void)
 
     GDir *dir = g_dir_open("/sys/block", 0, NULL);
     gboolean known;
-    g_autoptr(GHashTable) mounted = mounted_devices(&known);
+    g_autoptr(GHashTable) mounted = hardware_probe_usage("/proc", &known);
     if (dir) {
         const char *name;
         while ((name = g_dir_read_name(dir))) {
@@ -204,6 +270,7 @@ void hardware_free(Hardware *hardware)
     g_free(hardware->arch);
     g_free(hardware->kernel);
     g_ptr_array_unref(hardware->disks);
+    g_clear_pointer(&hardware->graphics, g_ptr_array_unref);
     g_free(hardware);
 }
 
@@ -217,7 +284,8 @@ char *disk_fingerprint(const Disk *disk)
         const char *field = fields[i] ? fields[i] : "";
         g_checksum_update(checksum, (const guchar *)field, strlen(field) + 1);
     }
-    g_autofree char *size = g_strdup_printf("%" G_GUINT64_FORMAT, disk->size_bytes);
+    g_autofree char *size = g_strdup_printf("%" G_GUINT64_FORMAT ":%" G_GUINT64_FORMAT ":%" G_GUINT64_FORMAT,
+                                          disk->size_bytes, disk->logical_sector_bytes, disk->physical_sector_bytes);
     g_checksum_update(checksum, (const guchar *)size, strlen(size) + 1);
     for (guint i = 0; disk->partitions && disk->partitions[i]; ++i)
         g_checksum_update(checksum, (const guchar *)disk->partitions[i], strlen(disk->partitions[i]) + 1);

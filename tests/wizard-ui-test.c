@@ -120,6 +120,41 @@ static void german_draft_at_larger_scale(Wizard *wizard)
     g_test_message("German draft labels and the applied 150%% font scale are present");
 }
 
+static void profiles_survive_review(Wizard *wizard)
+{
+    const char *levels[] = {"guided", "custom", "expert"};
+    const char *languages[] = {"pl", "en", "de"};
+    g_autofree char *locale = g_strdup(config_get(&wizard->config, OPT_SYSTEM_LANGUAGE));
+    g_autofree char *keymaps = g_strdup(config_get(&wizard->config, OPT_XKB));
+    g_autofree char *build = g_strdup(config_get(&wizard->config, OPT_BUILD));
+
+    for (guint i = 0; i < wizard->profiles->len; ++i) {
+        const DesktopProfile *profile = g_ptr_array_index(wizard->profiles, i);
+        const char *level = levels[i % G_N_ELEMENTS(levels)];
+        const char *language = languages[i % G_N_ELEMENTS(languages)];
+        g_test_message("Reviewing %s in %s mode (%s)", profile->id, level, language);
+        show_page(wizard, PAGE_DESKTOP);
+        g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(wizard->fields[OPT_PROFILE]), profile->id));
+        settle_layout();
+        show_page(wizard, PAGE_WELCOME);
+        g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(wizard->fields[OPT_LEVEL]), level));
+        settle_layout();
+        g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(wizard->fields[OPT_LANGUAGE]), language));
+        settle_layout();
+
+        show_page(wizard, PAGE_REVIEW);
+        g_assert_cmpstr(config_get(&wizard->config, OPT_PROFILE), ==, profile->id);
+        g_assert_cmpstr(config_get(&wizard->config, OPT_LEVEL), ==, level);
+        g_assert_cmpstr(config_get(&wizard->config, OPT_LANGUAGE), ==, language);
+        g_assert_cmpstr(config_get(&wizard->config, OPT_SYSTEM_LANGUAGE), ==, locale);
+        g_assert_cmpstr(config_get(&wizard->config, OPT_XKB), ==, keymaps);
+        g_assert_cmpstr(config_get(&wizard->config, OPT_BUILD), ==, build);
+        show_page(wizard, PAGE_DESKTOP);
+        GtkComboBox *combo = GTK_COMBO_BOX(wizard->fields[OPT_PROFILE]);
+        g_assert_cmpstr(gtk_combo_box_get_active_id(combo), ==, profile->id);
+    }
+}
+
 static void wizard_scenario(void)
 {
     Wizard wizard = {0};
@@ -143,6 +178,7 @@ static void wizard_scenario(void)
     closed_combo_scrolls_page(&wizard);
     hidden_override_is_reviewed(&wizard);
     german_draft_at_larger_scale(&wizard);
+    profiles_survive_review(&wizard);
     g_signal_handlers_disconnect_matched(wizard.window, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, NULL);
     gtk_widget_destroy(wizard.window);
     g_free(wizard.system_font);

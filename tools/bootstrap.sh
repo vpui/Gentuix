@@ -16,6 +16,7 @@ note() { printf 'Gentoo Installer: %s\n' "$*" >&2; }
 
 local_release=
 verify_only=false
+install_args=()
 while (($#)); do
     case "$1" in
         --from)
@@ -23,8 +24,13 @@ while (($#)); do
             local_release=$2
             shift 2 ;;
         --verify-only) verify_only=true; shift ;;
+        --minimal-install|--minimal-console|--minimal-reference)
+            [[ $# -ge 3 && ${#install_args[@]} -eq 0 ]] ||
+                fail 'Supply one Minimal installation mode with TARGET and a workspace UUID or auto.'
+            install_args=("$1" "$2" "$3")
+            shift 3 ;;
         --help)
-            printf 'Usage: bash gentoo-bootstrap.sh [--from DIRECTORY] [--verify-only]\n'
+            printf 'Usage: bash gentoo-bootstrap.sh [--from DIRECTORY] [--verify-only] [MODE TARGET UUID_OR_AUTO]\nModes: --minimal-install, --minimal-reference\n'
             exit 0 ;;
         *) fail "Unknown option: $1" ;;
     esac
@@ -38,6 +44,8 @@ grep -Eq "^ID=(gentoo|'gentoo'|\"gentoo\")$" /etc/os-release ||
     fail 'Boot an official Gentoo Minimal or LiveGUI image.'
 findmnt -rn --mountpoint /run/initramfs/live >/dev/null ||
     fail 'The Gentoo live filesystem was not found.'
+[[ -z ${DISPLAY:-} || ${#install_args[@]} -eq 0 ]] ||
+    fail 'Use the Minimal installation modes from the local console.'
 
 if [[ -n ${DISPLAY:-} && $EUID -ne 0 ]]; then
     flavor=linux-x86_64
@@ -53,9 +61,11 @@ else
         6.18.57|6.18.65) ;;
         *) fail 'This runtime supports Minimal 20261101 and 20261129. Use LiveGUI for other images.' ;;
     esac
-    devices=$(lsblk -dnro TYPE) || fail 'Could not identify attached devices.'
-    [[ -n $devices ]] && awk '$0 != "loop" && $0 != "rom" {exit 1}' <<< "$devices" ||
-        fail 'The current Minimal GUI qualification requires a VM with only optical drives.'
+    if ((${#install_args[@]} == 0)); then
+        devices=$(lsblk -dnro TYPE) || fail 'Could not identify attached devices.'
+        [[ -n $devices ]] && awk '$0 != "loop" && $0 != "rom" {exit 1}' <<< "$devices" ||
+            fail 'The Minimal preview requires optical drives only. Use --minimal-install for the dedicated reference VM.'
+    fi
     available=$(awk '$1 == "MemAvailable:" {print $2}' /proc/meminfo)
     [[ $available =~ ^[0-9]+$ && $available -ge 1835008 ]] ||
         fail 'The Minimal runtime needs at least 1792 MiB of available memory before download.'
@@ -179,8 +189,18 @@ package=$work/${archive%.tar.gz}
 rm -- "$work/$archive"
 note "Verified publisher, release and package for $flavor."
 if [[ $verify_only == true ]]; then
-    if [[ $mode == --minimal-gui ]]; then "$package/gentoo-installer" --minimal-gui-check; fi
+    if ((${#install_args[@]})); then
+        check_args=()
+        if [[ ${install_args[0]} != --minimal-install ]]; then check_args=(--prepare-console); fi
+        python3 -EsB "$package/tools/minimal-reference.py" check "${install_args[@]:1}" "${check_args[@]}"
+    elif [[ $mode == --minimal-gui ]]; then
+        "$package/gentoo-installer" --minimal-gui-check
+    fi
     exit 0
 fi
 note 'Launching the Gentoo Installer wizard.'
-"$package/gentoo-installer" "$mode"
+if ((${#install_args[@]})); then
+    "$package/gentoo-installer" "${install_args[@]}"
+else
+    "$package/gentoo-installer" "$mode"
+fi

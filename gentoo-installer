@@ -8,6 +8,9 @@ fail() {
 
 case "$#" in
     0) mode=auto ;;
+    3)
+        case "$1" in --minimal-install|--minimal-console|--minimal-reference) ;; *) fail 'Wybierz tryb instalacji z Minimal.' ;; esac
+        mode=$1 ;;
     1)
         case "$1" in
             --probe|--wizard|--fb|--x11|--minimal-gui|--minimal-gui-check|--minimal-gui-optical) mode=$1 ;;
@@ -16,7 +19,8 @@ case "$#" in
                 printf 'Gentoo Installer %s\n' "$(cat -- "$base/VERSION")"
                 exit 0 ;;
             --help)
-                printf '%s\n' 'Użycie: gentoo-installer [--version | --probe | --wizard | --fb | --x11 | --minimal-gui | --minimal-gui-check | --minimal-gui-optical]'
+                printf '%s\n' 'Użycie: gentoo-installer [--version | --probe | --wizard | --fb | --x11 | --minimal-gui | --minimal-gui-check | --minimal-gui-optical]' \
+                    '       gentoo-installer [--minimal-install | --minimal-reference] /dev/disk/by-id/DYSK UUID_WOLUMINU_LUB_AUTO'
                 exit 0 ;;
             *) fail 'Nieznana opcja. Użyj --help.' ;;
         esac ;;
@@ -58,6 +62,12 @@ if [ "$mode" = auto ]; then
 fi
 
 case "$mode" in
+    --minimal-install|--minimal-console|--minimal-reference)
+        [ "$(id -u)" -eq 0 ] && [ -t 0 ] ||
+            fail 'Instalacja z Minimal wymaga lokalnej konsoli administratora w dedykowanej VM.'
+        action=install
+        [ "$mode" = --minimal-install ] || action=install-console
+        exec "$base/tools/minimal-boot-compact.sh" "$action" "$2" "$3" ;;
     --minimal-gui|--minimal-gui-check)
         [ "$(id -u)" -eq 0 ] && [ -t 0 ] ||
             fail 'Ta próba wymaga konsoli administratora w dedykowanej VM.'

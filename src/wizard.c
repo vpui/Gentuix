@@ -304,6 +304,12 @@ static void show_disks(Wizard *wizard)
         g_string_append_printf(details, "%s  %s\n%s  %s",
             tr(&wizard->text, "hardware.identifier"), identifier,
             tr(&wizard->text, "hardware.partitions"), *partitions ? partitions : tr(&wizard->text, "choice.none"));
+        if (disk->logical_sector_bytes)
+            g_string_append_printf(details, "\n%s  %" G_GUINT64_FORMAT " B",
+                tr(&wizard->text, "hardware.logical_sector"), disk->logical_sector_bytes);
+        if (disk->physical_sector_bytes)
+            g_string_append_printf(details, "\n%s  %" G_GUINT64_FORMAT " B",
+                tr(&wizard->text, "hardware.physical_sector"), disk->physical_sector_bytes);
         if (disk->read_only)
             g_string_append_printf(details, "\n%s", tr(&wizard->text, "hardware.readonly"));
         if (disk->removable)
@@ -324,6 +330,17 @@ static void show_hardware(Wizard *wizard)
     append(wizard->content, summary_row(tr(&wizard->text, "hardware.kernel"), hardware->kernel));
     append(wizard->content, summary_row(tr(&wizard->text, "hardware.firmware"), hardware->efi ? "UEFI" : "BIOS"));
     append(wizard->content, summary_row(tr(&wizard->text, "hardware.ram"), ram));
+    append(wizard->content, label(tr(&wizard->text, "hardware.graphics"), "section"));
+    guint graphics_count = hardware->graphics ? hardware->graphics->len : 0;
+    if (!graphics_count)
+        append(wizard->content, label(tr(&wizard->text, "hardware.no_graphics"), "hint"));
+    for (guint i = 0; i < graphics_count; ++i) {
+        const GraphicsDevice *device = g_ptr_array_index(hardware->graphics, i);
+        g_autofree char *description = g_strdup_printf("%s (%s:%s)", device->address,
+                                                        device->vendor_id, device->device_id);
+        const char *driver = device->driver ? device->driver : tr(&wizard->text, "hardware.no_graphics_driver");
+        append(wizard->content, summary_row(description, driver));
+    }
     show_disks(wizard);
 }
 
@@ -428,7 +445,11 @@ static void show_review(Wizard *wizard)
     gtk_widget_set_halign(prepare, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(prepare), "suggested-action");
     gboolean valid = g_str_equal(execution_blocker(plan), "review.draft_only");
-    gtk_widget_set_sensitive(prepare, valid && config_hyprland(&wizard->config));
+    const char *desktop = config_get(&wizard->config, OPT_PROFILE);
+    const char *const reference_profiles[] = {
+        "none", "hyprland", "plasma", "gnome", "xfce", "lxqt", "mate", "cinnamon", "i3", NULL
+    };
+    gtk_widget_set_sensitive(prepare, valid && g_strv_contains(reference_profiles, desktop));
     g_signal_connect(prepare, "clicked", G_CALLBACK(prepare_install), wizard);
     append(wizard->content, prepare);
     append(wizard->content, label(tr(&wizard->text, "install.scope"), "hint"));

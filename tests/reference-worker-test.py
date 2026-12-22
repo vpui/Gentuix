@@ -427,17 +427,31 @@ class ReferenceWorkerTests(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE((root / relative).stat().st_mode), 0o755)
                 self.assertNotEqual(preparer["online_material"](desktop, "systemd"), f"prepared-{desktop}-dc117ab7.json")
 
-    def test_lxqt_breeze_source_fallback_is_version_and_profile_specific(self):
-        preparer = run_path(str(TOOLS / "prepare-reference.py"))
-        read = preparer["resolution_transactions"]
-        atom = "kde-frameworks/breeze-icons-6.31.0:6/6.31::gentoo"
-        row = f'[ebuild  N     ] {atom} USE="-test" 0 KiB\n'
-        self.assertEqual(read(row, "lxqt"), [("ebuild", atom, 'USE="-test"')])
-        for line, desktop in ((row.replace("6.31.0:", "6.31.0-r1:"), "lxqt"),
-                              (row.replace("breeze-icons", "ki18n"), "lxqt"), (row, "xfce")):
-            with self.subTest(line=line, desktop=desktop), self.assertRaisesRegex(
-                    preparer["PreparationError"], "outside the reviewed reference"):
-                read(line, desktop)
+    def test_lxqt_source_fallbacks_are_version_and_profile_specific(self):
+        module = run_path(str(TOOLS / "prepare-reference.py"))
+        read = module["resolution_transactions"]
+        # Exact selections from the pinned amd64 LXQt plan, including subslots.
+        for package in (
+            "dev-libs/libqtxdg-4.4.0", "kde-frameworks/breeze-icons-6.31.0:6/6.31",
+            "kde-frameworks/kconfig-6.31.0:6/6.31", "kde-frameworks/kidletime-6.31.0:6/6.31",
+            "kde-frameworks/solid-6.31.0:6/6.31", "kde-plasma/layer-shell-qt-6.7.6:6",
+            "kde-plasma/libkscreen-6.7.6:6/8", "lxqt-base/lxqt-qtplugin-2.4.0",
+            "net-libs/nghttp2-1.70.0:0/1.14", "x11-libs/libfm-qt-2.4.0:0/17",
+            "x11-misc/screengrab-3.2.0-r2", "x11-terms/qterminal-2.4.0",
+        ):
+            atom = package + "::gentoo"
+            cpv = package.split(":", 1)[0]
+            other = cpv.removesuffix("-r2") + "-r3"
+            row = f'[ebuild  N     ] {atom} USE="-test" 0 KiB\n'
+            with self.subTest(atom=atom):
+                self.assertEqual(read(row, "lxqt"), [("ebuild", atom, 'USE="-test"')])
+                for candidate, profile in ((row, "xfce"), (row, "cinnamon"), (row, "none"),
+                                           (row.replace(cpv, other), "lxqt"),
+                                           (row.replace("::gentoo", "::overlay"), "lxqt")):
+                    with self.subTest(candidate=candidate, profile=profile), self.assertRaises(module["PreparationError"]):
+                        read(candidate, profile)
+        with self.assertRaisesRegex(module["PreparationError"], "outside the reviewed reference"):
+            read("[ebuild  N     ] kde-frameworks/ki18n-6.31.0:6/6.31::gentoo 0 KiB\n", "lxqt")
 
     def test_fastjsonschema_source_is_pinned_to_cinnamon(self):
         module = run_path(str(TOOLS / "prepare-reference.py"))

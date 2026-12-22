@@ -2,6 +2,8 @@
 
 ## Development
 
+- Local `0.3.2-dev.28` allows 11 additional source builds for the pinned amd64 LXQt plan. Tests cover each exact Gentoo version, reject other revisions and repositories, and check that the exception stays local to LXQt.
+
 - Local `0.3.2-dev.27` installed Cinnamon 6.6.9 from Minimal after revalidating the prepared archive. Three disk-only boots and four LightDM logins passed in VirtualBox. A direct `systemctl reboot` took about 90 seconds to stop the session. Restarting through Cinnamon completed normally. The guest probe now recognizes Gentoo's libexec session manager.
 - Local `0.3.2-dev.27` allows the Cinnamon profile to build `dev-python/fastjsonschema-2.22.2::gentoo` when Portage cannot select the previous binary. Other revisions and profiles still require independent review. The GTK test now exercises review and reselection for every desktop profile.
 

@@ -136,11 +136,17 @@ LXQT_USE = (
     "media-video/pipewire X sound-server\n"
 )
 LXQT_SOURCE_ATOMS = {
-    "lxqt-base/lxqt-panel-2.4.1-r2",
-    "kde-frameworks/breeze-icons-6.31.0",
-    "lxqt-base/lxqt-meta-2.4.0", "lxqt-base/lxqt-powermanagement-2.4.0", "x11-apps/xwininfo-1.1.7",
-    "x11-base/xorg-drivers-21.1-r2", "x11-libs/xcb-util-errors-1.0.1-r2", "x11-misc/xscreensaver-6.12-r2",
-    PIPEWIRE_BELL_ATOM[1:],
+    # Stable amd64 versions from the LXQt plan at Gentoo 0695056.
+    "dev-libs/libqtxdg-4.4.0", "kde-frameworks/breeze-icons-6.31.0",
+    "kde-frameworks/kconfig-6.31.0", "kde-frameworks/kidletime-6.31.0",
+    "kde-frameworks/solid-6.31.0", "kde-plasma/layer-shell-qt-6.7.6",
+    "kde-plasma/libkscreen-6.7.6", "lxqt-base/lxqt-meta-2.4.0",
+    "lxqt-base/lxqt-panel-2.4.1-r2", "lxqt-base/lxqt-powermanagement-2.4.0",
+    "lxqt-base/lxqt-qtplugin-2.4.0", "net-libs/nghttp2-1.70.0",
+    "x11-apps/xwininfo-1.1.7", "x11-base/xorg-drivers-21.1-r2",
+    "x11-libs/libfm-qt-2.4.0", "x11-libs/xcb-util-errors-1.0.1-r2",
+    "x11-misc/screengrab-3.2.0-r2", "x11-misc/xscreensaver-6.12-r2",
+    "x11-terms/qterminal-2.4.0", PIPEWIRE_BELL_ATOM[1:],
 }
 # x11-wm/openbox-3.6.1-r11. Recheck Super+E when updating the package.
 LXQT_OPENBOX_STOCK = "etc/xdg/openbox/rc.xml"

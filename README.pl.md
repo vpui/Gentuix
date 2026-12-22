@@ -4,13 +4,17 @@ Projekt docelowo instaluje i konfiguruje Gentoo od wyboru systemu, języków i s
 
 [Siedem priorytetów pełnego wydania](docs/wydanie-0.3.1.md#priorytety-pełnego-wydania) określa kolejność prac i kryteria odbioru.
 
-## Publiczny pakiet rozwojowy 0.3.2-dev.2
+## [Wydanie testowe Gentuix v0.3.2-dev.28](https://github.com/vpui/Gentuix/releases/tag/v0.3.2-dev.28)
+
+Kreator obsługuje brak pliku `/proc/swaps` i blokuje instalację, gdy nie można ustalić, czy dysk jest używany. Na nowym koncie LXQt skrót Super+E otwiera katalog domowy.
+
+**Używaj osobnego dysku testowego.** Zatwierdzenie instalacji usuwa całą zawartość wybranego dysku. [Przygotowanie maszyny wirtualnej](docs/kreator-instalacja.md)
 
 Kreator przechodzi przez osiem kroków i tworzy szkic JSON ze statusem profilu, wejściami do rozwiązania Portage, opisem celu i wynikami walidacji. Widoki Zalecany, Konfigurowany i Ekspercki odsłaniają kolejne opcje w tej samej konfiguracji. W każdym kroku można wyszukać widoczne ustawienia i przywrócić wartości domyślne. Profil środowiska dotyczy systemu docelowego. Kreator uruchamia się w bieżącej sesji LiveGUI.
 
 Podsumowanie pozwala skopiować szkic, a ekran powitalny pozwala wczytać zapisane preferencje JSON. Po imporcie program ponownie waliduje ustawienia. Dysk wybiera się od nowa. Wyszukiwanie przewija do wskazanej kontrolki i ustawia fokus. Przewijanie nad zamkniętą listą zachowuje jej wartość.
 
-W kreatorze przycisk **Przygotuj instalację** otwiera plan referencyjny Hyprlanda dla VirtualBox, UEFI, systemd i ext4. Wymaga zweryfikowanego zestawu pakietów oraz uruchomienia wykonawcy przez administratora VM. Kreator wyświetla tożsamość docelowego dysku, właściwy plan i postęp wykonania. Szkic JSON nadal służy do przenoszenia preferencji. [Instrukcja instalacji z kreatora](docs/kreator-instalacja.md).
+Przycisk **Przygotuj instalację** wymaga uruchomienia wykonawcy instalacji w dedykowanej VM. Dla profili takich jak LXQt i Cinnamon tryb `--minimal-reference` korzysta z osobnego woluminu roboczego ext4 oraz dysku docelowego. Kreator weryfikuje pakiety, pokazuje plan i identyfikator celu, a następnie prosi o zgodę na zapis. [Instrukcja instalacji z kreatora](docs/kreator-instalacja.md)
 
 Ścieżka konsolowa w VirtualBox przeszła instalację amd64 z systemd, UEFI i ext4, start bez ISO oraz test sieci przewodowej. [Raport 0.3.0](docs/wydanie-0.3.md) · [Katalog funkcji](docs/katalog.md) · [Profil Hyprland](docs/hyprland.md).
 
@@ -30,19 +34,19 @@ Wersja `0.3.2-dev.4` zainstalowała Gentoo bez pulpitu z kreatora uruchomionego 
 
 ## Uruchomienie z oficjalnego Minimal lub LiveGUI
 
-Uruchom oficjalne ISO Gentoo `20261129T170102Z` i połącz się z internetem. Na Minimal wklej polecenie do lokalnej konsoli administratora. Na LiveGUI użyj terminala zalogowanego użytkownika pulpitu. Polecenie sprawdzi SHA-256 bootstrapu przed wykonaniem. Bootstrap zweryfikuje podpis wydawcy i dobierze paczkę.
+Aby obejrzeć kreator, uruchom oficjalne ISO Gentoo amd64 `20261129T170102Z` i połącz się z internetem. **Na Minimal poniższe polecenie wymaga maszyny wirtualnej bez dysków twardych.** Wklej je do lokalnej konsoli administratora. Na LiveGUI użyj terminala zalogowanego użytkownika pulpitu. Polecenie sprawdzi SHA-256 skryptu startowego przed wykonaniem. Skrypt zweryfikuje podpis wydawcy i wybrany pakiet.
 
 ```sh
-b=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" -o "$b" https://github.com/vpui/Gentuix/releases/download/v0.3.2-dev.2/gentoo-bootstrap.sh && printf "%s  %s\n" f77792fd5762f3e30683dbb9a2eda9bc67d4d2c264563758f15488350019623a "$b" | sha256sum -c && bash "$b"; r=$?; [ -z "${b:-}" ] || rm -f -- "$b"; (exit "$r")
+b=$(mktemp) && curl --disable -fsSL --proto "=https" --proto-redir "=https" -o "$b" https://github.com/vpui/Gentuix/releases/download/v0.3.2-dev.28/gentoo-bootstrap.sh && printf "%s  %s\n" c193301145988a5e079f0b1ac04f29b235cf76a71be30544a0624e323f7162a9 "$b" | sha256sum -c && bash "$b"; r=$?; [ -z "${b:-}" ] || rm -f -- "$b"; (exit "$r")
 ```
 
-Publiczny start Minimal sprawdzono w bezdyskowej VM VirtualBox z UEFI, VMSVGA bez 3D, 3072 MiB RAM, jednym vCPU, NAT i zastanym stanem Secure Boot 0. Bootstrap pobiera około 114 MiB z luster Gentoo i uruchamia kreator z oryginalnym ISO Minimal w napędzie. Próba dotyczy startu GUI. Podpisany manifest wydania jest ważny do 2 stycznia 2027. [Wydanie rozwojowe i wyniki testów](https://github.com/vpui/Gentuix/releases/tag/v0.3.2-dev.2) · [Weryfikacja bootstrapu](docs/bootstrap.md)
+Publiczne polecenie sprawdzono na obu obrazach. W próbie Minimal użyto UEFI, VMSVGA bez 3D, 3072 MiB RAM, jednego vCPU, NAT i wyłączonego Secure Boot. Skrypt pobiera około 114 MiB z luster Gentoo i uruchamia kreator z oryginalnym ISO Minimal w napędzie. Podpisany manifest wygasa **21 stycznia 2027 o 18:18 UTC**. [Wydanie i wyniki testów](https://github.com/vpui/Gentuix/releases/tag/v0.3.2-dev.28) · [Weryfikacja bootstrapu](docs/bootstrap.md)
 
 ### Pakiety z własnej kompilacji
 
 Przenieś archiwum, plik SHA-256 i podpis z `dist/` do środowiska live. Weryfikuj podpis zaufanym publicznym kluczem wydawcy oraz pełnym odciskiem uzyskanym niezależnie od plików do pobrania. Narzędzie `tools/release-signature.sh` uruchamiaj z zaufanych źródeł. Lokalny klucz QA służy wyłącznie do odtworzenia prób opisanych w macierzy. Użyj nazwy faktycznie zbudowanego archiwum. Poniższe polecenia pokazują nazwę bieżącej wersji lokalnej.
 
-    archive=gentoo-installer-0.3.2-dev.7-linux-x86_64.tar.gz
+    archive=gentoo-installer-0.3.2-dev.28-linux-x86_64.tar.gz
     sh /ścieżka/do/zaufanego/release-signature.sh verify "$KEYRING" "$SIGNING_FINGERPRINT" "$archive" &&
     tar -xzf "$archive" &&
     cd "${archive%.tar.gz}" &&
@@ -55,7 +59,7 @@ Uruchom jako użytkownik sesji, bez `sudo`, z terminala LiveGUI. Flaga `--wizard
 
 Na oficjalnym Minimal uruchom `./gentoo-installer --probe` z konsoli po rozpakowaniu i weryfikacji pakietu. Bezpośredni start graficzny wymaga sesji X11 lub XWayland. Tryb diagnostyczny `--fb` wymaga aktywnej lokalnej konsoli, urządzenia RGB `/dev/fb0` i evdev.
 
-Z publicznego pakietu `0.3.2-dev.2-minimal-x86_64` tryb `--minimal-gui` składa pliki rozruchowe ze zweryfikowanych fragmentów Gentoo, zmienia jądro i uruchamia kreator nad systemem plików oryginalnego Minimal. Wariant kwalifikowany używa bezdyskowej VM VirtualBox z UEFI. [Przygotowanie paczki i uruchomienie](docs/minimal-compact.md)
+Z publicznego pakietu `0.3.2-dev.28-minimal-x86_64` tryb `--minimal-gui` składa pliki rozruchowe ze zweryfikowanych fragmentów Gentoo, zmienia jądro i uruchamia kreator nad systemem plików oryginalnego Minimal. Wariant kwalifikowany używa bezdyskowej VM VirtualBox z UEFI. [Przygotowanie paczki i uruchomienie](docs/minimal-compact.md)
 
 Instalację z konsoli wykonują `tools/prepare-reference.py` i `tools/install-reference.py` z tego samego pakietu. Referencyjna instalacja z oficjalnego Minimal 20261101 została sprawdzona w VirtualBox do rozruchu z dysku bez ISO. [Procedura konsolowa](docs/wydanie-0.3.md#próba-referencyjna-w-vm).
 

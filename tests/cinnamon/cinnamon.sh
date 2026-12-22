@@ -33,7 +33,9 @@ selected=${DESKTOP_SESSION:-${GDMSESSION:-}}
 [[ ${selected##*/} == cinnamon2d || ${selected##*/} == cinnamon2d.desktop ]] ||
     fail 'LightDM did not report the Cinnamon software-rendering session'
 pgrep -u "$UID" -x cinnamon >/dev/null
-pgrep -u "$UID" -f '^(/usr/bin/)?cinnamon-session([[:space:]]|$)' >/dev/null
+# Gentoo's launcher execs the libexec binary after selecting the session.
+session_cmd='^((/usr/bin/)?cinnamon-session|/usr/libexec/cinnamon-session-binary --session cinnamon2d)([[:space:]]|$)'
+pgrep -u "$UID" -f "$session_cmd" >/dev/null || fail 'Cinnamon session manager not found'
 boot=$(cat /proc/sys/kernel/random/boot_id)
 uuid=$(findmnt -rn -o UUID /)
 [[ $boot =~ $uuid_pattern && $uuid =~ $uuid_pattern && $(findmnt -rn -o FSTYPE /) == ext4 ]]

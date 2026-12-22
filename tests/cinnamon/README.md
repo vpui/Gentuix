@@ -23,7 +23,7 @@ bash cinnamon.sh baseline "${ROOT_UUID:?}"
 nemo "$HOME/.gentuix-cinnamon-qa" &
 ```
 
-Verify that Nemo shows `portal-file.txt` and that the Cinnamon network menu shows a connected Ethernet adapter. The baseline checks the LightDM session, root filesystem, NetworkManager, HTTPS, portal settings, PipeWire and WirePlumber. It plays a 997 Hz tone and measures the output monitor. The test stores its fixture and baseline identifiers in `~/.gentuix-cinnamon-qa`. Use a fresh home for a new run.
+Verify that Nemo shows `portal-file.txt` and that the Cinnamon network menu shows a connected Ethernet adapter. Gentoo may replace the `cinnamon-session` launcher with `/usr/libexec/cinnamon-session-binary --session cinnamon2d`. The probe accepts both forms and independently verifies the selected session and the active LightDM login. The baseline checks the LightDM session, root filesystem, NetworkManager, HTTPS, portal settings, PipeWire and WirePlumber. It plays a 997 Hz tone and measures the output monitor. The test stores its fixture and baseline identifiers in `~/.gentuix-cinnamon-qa`. Use a fresh home for a new run.
 
 Run each interactive step separately.
 
@@ -42,7 +42,7 @@ cd ~/gentuix-qa/tests/cinnamon
 bash cinnamon.sh relogin
 ```
 
-Check that the login session and PipeWire PID changed during the same boot. Restart normally from Cinnamon and log back in. Repeat the interactive checks.
+Check that the login session and PipeWire PID changed during the same boot. Request a restart from the Cinnamon menu or run `cinnamon-session-quit --reboot` and confirm in the dialog. Log back in and repeat the interactive checks. Record any delay before the boot loader appears. Treat a direct `systemctl reboot` from the active session as a separate trial. If shutdown stalls, inspect the previous boot with `journalctl -b -1 -u "session-${old_session}.scope"` using the session ID recorded just before that restart.
 
 ```bash
 cd ~/gentuix-qa/tests/cinnamon

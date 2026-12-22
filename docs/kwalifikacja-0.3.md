@@ -1,5 +1,18 @@
 # Kwalifikacja konfiguracji Gentoo Installer 0.3.x
 
+## Cinnamon 6.6.9
+
+21–22 grudnia 2026. Lokalny pakiet QA `0.3.2-dev.27` zainstalował Gentoo z kreatora GTK uruchomionego na oficjalnym Minimal amd64 `20261129T170102Z`. Próba obejmowała VirtualBox 7.2.22, 1 vCPU, 3072 MiB RAM, VMSVGA bez 3D, NAT i AC97 z wyłączonym wejściem hosta. Celem był pusty VDI 40 GiB. Osobny VDI 48 GiB zawierał wolumin ext4 `GENTUIX_WORK` i lokalne kopie stage3, DIGESTS, repozytorium i pakietu jądra.
+
+1. W `dev.26` Portage wybrało ebuild zamiast wcześniejszego pakietu binarnego. Kontrola planu zatrzymała przygotowanie. Po sprawdzeniu ebuilda w repozytorium `06950562eaa70c506f4058308c71f2f24010aba4` dodano do profilu Cinnamon dokładnie `dev-python/fastjsonschema-2.22.2::gentoo`. W `dev.27` plany online i offline były zgodne. Portage wykonało 232 transakcje, w tym kompilację tego pakietu w kroku 140.
+2. Przygotowanie zakończyło się 21 grudnia. Upłynął czas na zatwierdzenie zapisu. Następnego dnia po ponownym starcie z Minimal odtworzono dziennik ext4 woluminu roboczego i sprawdzono go ponownie offline. Kreator zweryfikował przygotowane archiwum i po zatwierdzeniu zainstalował systemd, GPT, ESP, ext4 i GRUB EFI. Wykonawca potwierdził synchronizację i odmontowanie systemu. Próba objęła wznowienie z przygotowanego archiwum.
+3. Po odłączeniu ISO i roboczego VDI potwierdzono trzy rozruchy z celu oraz cztery logowania przez LightDM do `cinnamon2d` na X11. UUID partycji głównej odpowiadał zapisowi z formatowania. Wylogowanie i ponowne logowanie zmieniły identyfikator sesji i PID PipeWire. Oba restarty zmieniły identyfikator rozruchu. Suma pliku testowego pozostała zgodna.
+4. Sprawdzono Nemo, terminal, stan połączenia w panelu, Ethernet i HTTPS, blokadę i odblokowanie oraz odczyt ustawień przez portal. Przed pierwszym restartem i po nim potwierdzono graficzne uwierzytelnienie polkit i wybór pliku przez portal. Ślad D-Bus wskazał GTK. Zgadzały się ścieżka i zawartość pliku. PipeWire i WirePlumber działały po każdym logowaniu. Sonda wykryła sygnał 997 Hz na monitorze wyjścia AC97.
+
+**Otwarte opóźnienie przy restarcie.** Po `systemctl reboot` z aktywnego terminala graficznego systemd czekał około 90 s na zamknięcie `session-7.scope`, a następnie zakończył pięć procesów pomocniczych Cinnamon. Podczas drugiego restartu przez `cinnamon-session-quit --reboot` z potwierdzeniem w oknie Cinnamon poprzednia sesja zakończyła się prawidłowo. GRUB pojawił się po około 10 s. Przyczyna różnicy pozostaje do ustalenia. Końcowe wyłączenie z menu zakończyło się synchronizacją dysków i wyłączeniem VM.
+
+[Procedura i sondy](../tests/cinnamon/README.md) uwzględniają nazwę procesu rozpoznaną w Gentoo. Sondę poprawiono po zbudowaniu pakietu QA. Do powtórzenia pozostają oba warianty restartu oraz nieprzerwana instalacja od pustego cache. Wyniki dotyczą programowego renderowania w tej VM.
+
 ## LXQt, regresja Super+E, 21 grudnia 2026
 
 Na dysku różnicowym z systemem zainstalowanym przez `dev.24` odtworzono błąd Openboxa. Super+E wywoływał nieobecny `kfmclient`. W gościu wykonano funkcję generującą konfigurację z `dev.25` na domyślnym pliku Openbox 3.6.1-r11. Wynik trafił na konto testowe w `~/.config/openbox/rc.xml` z trybem 0600 w katalogu 0700. Suma SHA-256 pliku pakietu pozostała bez zmian. Po przeładowaniu Openboxa oraz po miękkim restarcie i ponownym logowaniu przez SDDM skrót otworzył katalog domowy. X11 potwierdził klasę okna `pcmanfm-qt`.

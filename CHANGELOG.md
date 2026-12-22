@@ -2,6 +2,7 @@
 
 ## Development
 
+- Local `0.3.2-dev.27` installed Cinnamon 6.6.9 from Minimal after revalidating the prepared archive. Three disk-only boots and four LightDM logins passed in VirtualBox. A direct `systemctl reboot` took about 90 seconds to stop the session. Restarting through Cinnamon completed normally. The guest probe now recognizes Gentoo's libexec session manager.
 - Local `0.3.2-dev.27` allows the Cinnamon profile to build `dev-python/fastjsonschema-2.22.2::gentoo` when Portage cannot select the previous binary. Other revisions and profiles still require independent review. The GTK test now exercises review and reselection for every desktop profile.
 
 - Local `0.3.2-dev.26` fixes a wizard crash when the swap inventory is missing or empty. The disk stays unavailable for installation when the kernel inventory is incomplete. A valid header with no swaps is accepted. Added disk usage and plan validation regression tests.
@@ -22,7 +23,7 @@
 - Added explicit workspace selection by the unique `GENTUIX_WORK` ext4 label and verified that its UUID survives the Minimal runtime transition.
 - Added PCI graphics adapter and driver enumeration and the LXQt X11/Openbox reference candidate. The wizard installed LXQt from official Minimal and passed two disk-only logins in VirtualBox, graphical polkit, audio loopback and screen locking. The native LXQt portal and patched PipeWire passed relogin checks with the fixes applied to the installed test VDI. Further reboot qualification is pending.
 - Added the MATE X11/Marco reference candidate. It shares the LightDM, audio, networking and polkit configuration with the Xfce reference. The disk-only qualification is pending.
-- Added the Cinnamon X11 reference candidate with software rendering, XApp/GTK portals and the built-in NetworkManager agent. Preparation and disk boot still need qualification.
+- Added the Cinnamon X11 reference candidate with software rendering, XApp/GTK portals and the built-in NetworkManager agent.
 - Added the i3 X11 reference candidate with LightDM, Thunar, dmenu, i3lock and shared PipeWire, polkit and network setup. Disk boot and session qualification are pending.
 - Added progress messages for verifying and extracting the base files and for archiving the prepared system.
 - Configured the LXQt file chooser in the first system XDG config directory used by Gentoo's LXQt session. This lets the portal find the preference before the session exports its desktop name.

@@ -135,6 +135,16 @@ bash gentoo-bootstrap.sh --minimal-reference "$TARGET_BY_ID" "$WORKSPACE_UUID"
 
 Wybierz **Xfce**, ustaw konto i wskaż docelowy VDI. W **Podsumowaniu** uruchom **Przygotuj instalację**. Poczekaj na plan, sprawdź tożsamość dysku i zaakceptuj zapis. Po komunikacie o ukończeniu wyłącz VM, odłącz Minimal i roboczy ext4, a następnie uruchom docelowy VDI i wybierz **Xfce Session** w LightDM. Kwalifikacja dotyczy wariantu VirtualBox z UEFI, systemd, GPT, ext4 i VMSVGA bez 3D.
 
+## MATE na Minimal
+
+Przetestowana wersja `0.3.2-dev.30` korzysta z osobnego pustego VDI i dedykowanego woluminu roboczego ext4. Użyj zweryfikowanego pakietu QA tej wersji w trybie `--minimal-reference`. Publiczne polecenie z README służy do podglądu kreatora w wersji `dev.28`.
+
+1. Wybierz **systemd**, ustaw nazwę komputera i nowe konto. W kroku **Środowisko pracy** wybierz **MATE**.
+2. W kroku **Dysk i rozruch** porównaj identyfikator pustego dysku z danymi VM. Wybierz cały dysk i ext4. W **Podsumowaniu** uruchom **Przygotuj instalację**.
+3. Zaczekaj na porównanie planów Portage online i offline oraz weryfikację archiwum. W planie musi być `mate-panel-1.28.7` z obsługą X11. Wykonawca sprawdza też, czy `usr/bin/mate-panel` jest zwykłym, niepustym plikiem z prawem odczytu i wykonania dla pozostałych użytkowników.
+4. Przed zatwierdzeniem zapisu ponownie sprawdź identyfikator celu. **Zatwierdzenie wymazuje cały wybrany dysk.** Zapisz UUID głównego systemu plików z dziennika formatowania. Po zakończeniu wyłącz VM i odłącz ISO oraz dysk roboczy.
+5. Uruchom komputer z dysku docelowego, zaloguj się przez LightDM i przejdź [test sesji MATE](../tests/mate/README.md). [Raport](kwalifikacja-0.3.md#mate-1280) opisuje zakres sprawdzonej konfiguracji.
+
 ## Stan kwalifikacji
 
 - 6 grudnia 2026 lokalny podpisany pakiet QA `0.3.2-dev.7` zainstalował Xfce 4.20 z kreatora uruchomionego na oficjalnym Gentoo Minimal `20261129T170102Z`. Portage wykonało 167 transakcji binarnych i 14 ze źródeł. Po odłączeniu ISO i roboczego VDI pierwszy rozruch i restart potwierdziły LightDM, Xfwm na X11, terminal, polkit, blokadę z PAM, wybór pliku przez portal GTK, Ethernet z HTTPS 200 i odtwarzanie tonu 997 Hz przez PipeWire na wyjściu AC97. Po restarcie zachowano ustawienia języka oraz skrót pliku testowego. Próba dotyczy VirtualBox 7.2.22, UEFI, systemd, glibc, GPT, EFI, ext4 i VMSVGA bez 3D. Dowody lokalne są w `build/xfce-qualification/`.

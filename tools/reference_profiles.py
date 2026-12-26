@@ -176,10 +176,15 @@ MATE_USE = (
     "media-video/pipewire sound-server\n"
     "=dev-libs/libdbusmenu-16.04.0-r4 gtk3\n"
 )
-MATE_SOURCE_ATOMS = LIGHTDM_SOURCE_ATOMS | {"mate-base/mate-applets-meta-1.28.0"}
+MATE_SOURCE_ATOMS = LIGHTDM_SOURCE_ATOMS | {
+    "mate-base/mate-applets-meta-1.28.0",
+    # Stable amd64 builds selected by the MATE plan at Gentoo 0695056.
+    "gui-libs/gtk-4.22.5-r1", "net-libs/nghttp2-1.70.0", "x11-wm/marco-1.28.1-r2",
+}
+MATE_PANEL = "usr/bin/mate-panel"
 MATE_SESSION_FILES = LIGHTDM_SESSION_FILES | {
     "etc/pam.d/mate-screensaver", "etc/xdg/autostart/polkit-mate-authentication-agent-1.desktop",
-    "usr/bin/caja", "usr/bin/marco", "usr/bin/mate-screensaver",
+    "usr/bin/caja", "usr/bin/dconf", "usr/bin/marco", MATE_PANEL, "usr/bin/mate-screensaver",
     "usr/bin/mate-session", "usr/bin/mate-terminal", "usr/bin/nm-applet", "usr/bin/wpctl",
     "usr/libexec/polkit-mate-authentication-agent-1", "usr/share/xsessions/mate.desktop",
     "usr/share/xdg-desktop-portal/portals/gtk.portal",

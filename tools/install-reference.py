@@ -18,7 +18,7 @@ from runpy import run_path
 from uuid import uuid4
 
 from reference_profiles import (CONSOLE_PROFILE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_PROFILE,
-                                LXQT_OPENBOX_SHA256, LXQT_OPENBOX_TEMPLATE, online_material,
+                                LXQT_OPENBOX_SHA256, LXQT_OPENBOX_TEMPLATE, MATE_PANEL, online_material,
                                 PIPEWIRE_BELL_DESKTOPS, PIPEWIRE_BELL_PATCH_DIRS,
                                 PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET,
                                 POLKIT_ADMIN_RULE, POLKIT_ADMIN_RULE_PATH)
@@ -124,6 +124,8 @@ def inspect_system_tree(archive, measured_paths, patch_paths):
                     if name in measured_paths:
                         if name in checksums or not member.isfile():
                             raise Refusal(f"Expected a single regular verified file: {name}")
+                        if name == MATE_PANEL and (not member.size or member.mode & 0o005 != 0o005):
+                            raise Refusal("The MATE panel must be a nonempty executable accessible to the desktop user.")
                         if name == LXQT_OPENBOX_TEMPLATE and (member.uid != 0 or member.mode != 0o600):
                             raise Refusal("The LXQt Openbox template must be private and root-owned.")
                         if patch_paths and name == PIPEWIRE_BELL_TARGET and (member.uid != 0 or member.mode != 0o644):
@@ -156,6 +158,8 @@ def checked_boot(archive, boot, resolution, desktop="none", *, init="systemd"):
         measured.add(PIPEWIRE_BELL_TARGET)
     if desktop == "lxqt":
         measured.add(LXQT_OPENBOX_TEMPLATE)
+    if desktop == "mate":
+        measured.add(MATE_PANEL)
     entries, checksums = inspect_system_tree(archive, measured, patch_paths)
     if patch_paths and (not set(patch_paths).issubset(entries) or
                         checksums.get(PIPEWIRE_BELL_TARGET) != PIPEWIRE_BELL_SHA256):
@@ -504,18 +508,23 @@ def configure_plasma_session(root, layouts):
     })
 
 
-def configure_gnome_session(root, layouts):
-    profile = root / "etc/dconf/profile/user"
+def configure_dconf_defaults(root, filename, content):
+    profile = desktop_config_path(root, "etc/dconf/profile/user")
+    if profile.is_symlink() or (profile.exists() and not profile.is_file()):
+        raise Refusal("Invalid dconf user profile.")
     databases = profile.read_text(encoding="utf-8").splitlines() if profile.is_file() else ["user-db:user"]
     if "system-db:gentuix" not in databases:
         databases.append("system-db:gentuix")
+    write_target(profile, "\n".join(databases) + "\n")
+    write_target(desktop_config_path(root, f"etc/dconf/db/gentuix.d/{filename}"), content)
+    # The worker may inherit umask 077. Every session must be able to read the compiled database.
+    run("chroot", str(root), "dconf", "update", umask=0o022)
+
+
+def configure_gnome_session(root, layouts):
     sources = ", ".join(f"('xkb', '{layout}')" for layout in layouts.split(","))
-    configure_vm_desktop(root, ONLINE_DESKTOPS["gnome"].display_manager, {
-        "etc/dconf/profile/user": "\n".join(databases) + "\n",
-        "etc/dconf/db/gentuix.d/10-input": "[org/gnome/desktop/input-sources]\n"
-                                           f"sources=[{sources}]\n",
-    })
-    run("chroot", str(root), "dconf", "update")
+    configure_vm_desktop(root, ONLINE_DESKTOPS["gnome"].display_manager, {})
+    configure_dconf_defaults(root, "10-input", f"[org/gnome/desktop/input-sources]\nsources=[{sources}]\n")
 
 
 def xorg_keyboard(layouts):
@@ -537,6 +546,13 @@ def configure_lightdm_session(root, desktop, layouts):
         "etc/X11/xorg.conf.d/80-gentuix-keyboard.conf": xorg_keyboard(layouts),
         f"etc/xdg-desktop-portal/{portal}-portals.conf": f"[preferred]\ndefault={backends}\n",
     })
+    if desktop == "mate":
+        # Menta renders the default terminal text nearly black on black in the reference VM.
+        configure_dconf_defaults(root, "10-mate-terminal",
+                                 "[org/mate/terminal/profiles/default]\n"
+                                 "use-theme-colors=false\n"
+                                 "foreground-color='#EEEEEC'\n"
+                                 "background-color='#1E1E1E'\n")
 
 
 def configure_lxqt_session(root, layouts):

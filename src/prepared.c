@@ -580,7 +580,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     if (mate) {
         const char *const mate_packages[] = {
             "=gnome-extra/nm-applet-1.36.0",
-            "=mate-base/caja-1.28.0-r3", "=mate-base/mate-1.28.0", "=mate-base/mate-session-manager-1.28.0-r1",
+            "=mate-base/caja-1.28.0-r3", "=mate-base/mate-1.28.0", "=mate-base/mate-panel-1.28.7",
+            "=mate-base/mate-session-manager-1.28.0-r1",
             "=mate-extra/mate-polkit-1.28.1-r2", "=mate-extra/mate-screensaver-1.28.0", "=media-video/pipewire-1.6.9",
             "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
             "=x11-misc/lightdm-1.32.0-r5", "=x11-misc/lightdm-gtk-greeter-2.0.9-r1",
@@ -697,6 +698,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
             (!use_has_flag(use, "X") || !use_has_flag(use, "locking") ||
              !use_has_flag(use, "pam") || !use_has_flag(use, "systemd")))
             return reject(error, PREPARED_POLICY, "XScreenSaver lacks X11, PAM authentication or systemd support.");
+        if (mate && g_str_equal(atom, "=mate-base/mate-panel-1.28.7") && !use_has_flag(use, "X"))
+            return reject(error, PREPARED_POLICY, "The MATE panel lacks X11 support.");
         if (mate && g_str_equal(atom, "=mate-base/mate-session-manager-1.28.0-r1") && !use_has_flag(use, "systemd"))
             return reject(error, PREPARED_POLICY, "The MATE session lacks the planned systemd session support.");
         if (mate && g_str_equal(atom, "=mate-extra/mate-screensaver-1.28.0") &&

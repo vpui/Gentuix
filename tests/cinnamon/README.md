@@ -10,6 +10,7 @@ Copy these files over a trusted channel, preserving the directory layout.
 ~/gentuix-qa/tests/cinnamon/README.md
 ~/gentuix-qa/tests/cinnamon/cinnamon.sh
 ~/gentuix-qa/tests/cinnamon/cinnamon.sha256
+~/gentuix-qa/tests/lightdm.sh
 ~/gentuix-qa/tests/lxqt/audio.py
 ~/gentuix-qa/tests/lxqt/portal.c
 ```

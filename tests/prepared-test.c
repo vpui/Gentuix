@@ -538,6 +538,7 @@ static void mate_policy(Fixture *fixture, gconstpointer unused)
         {"=gnome-extra/nm-applet-1.36.0", "binary", "modemmanager"},
         {"=mate-base/caja-1.28.0-r3", "binary", ""},
         {"=mate-base/mate-1.28.0", "binary", "base extras"},
+        {"=mate-base/mate-panel-1.28.7", "binary", "X introspection wayland"},
         {"=mate-base/mate-session-manager-1.28.0-r1", "binary", "systemd"},
         {"=mate-extra/mate-polkit-1.28.1-r2", "binary", ""},
         {"=mate-extra/mate-screensaver-1.28.0", "binary", "X pam systemd"},
@@ -555,9 +556,16 @@ static void mate_policy(Fixture *fixture, gconstpointer unused)
     refuses(fixture, PREPARED_POLICY);
     struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
     accepts(fixture, NULL);
-    set_string(json_object_array_get_idx(packages, 5), "use", "X systemd");
+    set_string(json_object_array_get_idx(packages, 3), "use", "introspection wayland");
     refuses(fixture, PREPARED_POLICY);
-    set_string(json_object_array_get_idx(packages, 5), "use", "X pam systemd");
+    set_string(json_object_array_get_idx(packages, 3), "use", "X introspection wayland");
+    set_string(json_object_array_get_idx(packages, 6), "use", "X systemd");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(json_object_array_get_idx(packages, 6), "use", "X pam systemd");
+    accepts(fixture, NULL);
+    json_object_array_del_idx(packages, 3, 1);
+    refuses(fixture, PREPARED_POLICY);
+    add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
     set_string(configuration, "init", "openrc");
     refuses(fixture, PREPARED_UNSUPPORTED);
 }

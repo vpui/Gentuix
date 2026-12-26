@@ -2,6 +2,14 @@
 
 ## Development
 
+- Local `0.3.2-dev.31` sets readable, user-editable MATE Terminal colors under Menta. The generated dconf defaults passed a further disk-only boot on the installed dev.30 guest. A fresh installation of dev.31 is still pending.
+- Local `0.3.2-dev.30` installed MATE 1.28.0 from Gentoo Minimal on a blank VirtualBox disk. Two disk-only boots and three LightDM logins passed. Checks covered the panel, Caja, Marco, wired networking, audio, the GTK file chooser, polkit and screen locking.
+
+- Local `0.3.2-dev.30` permits three more source builds in the MATE profile after the dev.29 plan stopped before disk approval. GTK 4.22.5-r1, nghttp2 1.70.0 and Marco 1.28.1-r2 matched the pinned Gentoo tree. Regression tests reject other revisions and repositories.
+
+- Local `0.3.2-dev.29` requires MATE Panel 1.28.7 with X11 support in the package plan. Before disk approval the worker checks the panel in the prepared archive. Tests cover missing, duplicate, empty, inaccessible and non-regular entries.
+- Added [MATE session checks](tests/mate/README.md) and shared the LightDM, audio and portal checks with Cinnamon. Offline tests exercise both profiles.
+
 - Local `0.3.2-dev.28` installed LXQt 2.4.0 from Minimal on an empty VirtualBox disk. Super+E opened the home directory in PCManFM-Qt on the new account and after reboot. Two disk-only boots and three SDDM logins passed.
 - Local `0.3.2-dev.28` allows 11 additional source builds for the pinned amd64 LXQt plan. Tests cover each exact Gentoo version, reject other revisions and repositories, and check that the exception stays local to LXQt.
 

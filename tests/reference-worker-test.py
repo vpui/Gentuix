@@ -241,11 +241,43 @@ class ReferenceWorkerTests(unittest.TestCase):
             self.assertIn('return ["unix-group:wheel"]', (root / worker["POLKIT_ADMIN_RULE_PATH"]).read_text())
             systemctl = ("chroot", str(root), "systemctl", "--root=/")
             run.assert_any_call(*systemctl, "enable", "NetworkManager.service", "gdm.service")
-            run.assert_any_call("chroot", str(root), "dconf", "update")
+            run.assert_any_call("chroot", str(root), "dconf", "update", umask=0o022)
         desktop = {"desktop_profile": "gnome", "desktop_variant": "gdm-wayland-vmsvga"}
         self.assertEqual(worker["desktop_configuration"](desktop), desktop)
         with self.assertRaises(worker["Refusal"]):
             worker["desktop_configuration"]({**desktop, "desktop_variant": "sddm-wayland-vmsvga"})
+
+    def test_mate_terminal_defaults_preserve_user_precedence(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_lightdm_session"]
+        run = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(configure.__globals__, run=run):
+            root = Path(directory)
+            profile = root / "etc/dconf/profile/user"
+            for desktop in ("xfce", "cinnamon", "i3"):
+                configure(root, desktop, "pl")
+                self.assertFalse(profile.exists())
+            configure(root, "mate", "pl")
+            self.assertEqual(profile.read_text(), "user-db:user\nsystem-db:gentuix\n")
+            defaults = root / "etc/dconf/db/gentuix.d/10-mate-terminal"
+            self.assertEqual(defaults.read_text(), "[org/mate/terminal/profiles/default]\n"
+                             "use-theme-colors=false\nforeground-color='#EEEEEC'\nbackground-color='#1E1E1E'\n")
+            self.assertEqual(stat.S_IMODE(defaults.stat().st_mode), 0o644)
+            run.assert_any_call("chroot", str(root), "dconf", "update", umask=0o022)
+            profile.write_text("user-db:user\nsystem-db:local\n")
+            for _ in range(2):
+                configure(root, "mate", "pl")
+            self.assertEqual(profile.read_text(), "user-db:user\nsystem-db:local\nsystem-db:gentuix\n")
+
+    def test_dconf_refuses_redirected_profile(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = root / "etc/dconf/profile/user"
+            profile.parent.mkdir(parents=True)
+            profile.symlink_to("another-profile")
+            with self.assertRaisesRegex(Refusal, "Invalid dconf"):
+                worker["configure_dconf_defaults"](root, "10-test", "")
 
     def test_xfce_configures_lightdm_x11_keyboard_and_gtk_portal(self):
         worker = run_path(str(TOOLS / "install-reference.py"))
@@ -453,6 +485,27 @@ class ReferenceWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(module["PreparationError"], "outside the reviewed reference"):
             read("[ebuild  N     ] kde-frameworks/ki18n-6.31.0:6/6.31::gentoo 0 KiB\n", "lxqt")
 
+    def test_mate_source_fallbacks_match_the_pinned_plan(self):
+        module = run_path(str(TOOLS / "prepare-reference.py"))
+        read = module["resolution_transactions"]
+        for cpv, slot, revision, flags in (
+            ("gui-libs/gtk-4.22.5-r1", "4", "gtk-4.22.5-r2", 'USE="X cups introspection vulkan wayland"'),
+            ("net-libs/nghttp2-1.70.0", "0/1.14", "nghttp2-1.70.0-r1", 'USE="systemd xml"'),
+            ("x11-wm/marco-1.28.1-r2", "0/2", "marco-1.28.1-r3", 'USE="startup-notification"'),
+        ):
+            atom = f"{cpv}:{slot}::gentoo"
+            row = f"[ebuild  N     ] {atom} {flags} 42 KiB\n"
+            with self.subTest(atom=atom):
+                self.assertEqual(read(row, "mate"), [("ebuild", atom, flags)])
+                with self.assertRaisesRegex(module["PreparationError"], "Unexpected Portage origin"):
+                    read(row.replace("::gentoo", "::overlay"), "mate")
+                # LXQt already permits this nghttp2 version independently.
+                for candidate, profile in ((row, "xfce"), (row, "cinnamon"), (row, "none"),
+                                           (row.replace(cpv.split("/")[1], revision), "mate")):
+                    with self.subTest(candidate=candidate, profile=profile), self.assertRaisesRegex(
+                            module["PreparationError"], "outside the reviewed reference"):
+                        read(candidate, profile)
+
     def test_fastjsonschema_source_is_pinned_to_cinnamon(self):
         module = run_path(str(TOOLS / "prepare-reference.py"))
         read = module["resolution_transactions"]
@@ -574,6 +627,57 @@ class ReferenceWorkerTests(unittest.TestCase):
                 with self.assertRaisesRegex(worker["Refusal"], "initramfs does not match"):
                     worker["checked_boot"](stream, dict(boot, initramfs_sha256="0" * 64),
                                            {"packages": [{"atom": "=cat/pkg-1::gentoo"}]})
+
+    def test_mate_requires_a_runnable_panel_in_the_archive(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        panel = "usr/bin/mate-panel"
+        session = worker["ONLINE_DESKTOPS"]["mate"].session_files
+        self.assertIn(panel, session)
+        self.assertIn("usr/bin/dconf", session)
+        boot = {"kernel": "boot/test", "initramfs": "boot/initrd", "loader": "grub-efi"}
+        for kind in ("kernel", "initramfs"):
+            boot[kind + "_sha256"] = hashlib.sha256(boot[kind].encode()).hexdigest()
+        packages = {"packages": [{"atom": "=mate-base/mate-panel-1.28.7"}]}
+        files = session | {
+            boot["kernel"], boot["initramfs"], "etc/os-release", "usr/bin/sudo", "usr/bin/env-update",
+            "usr/bin/grub-install", "usr/lib/systemd/systemd", "usr/lib/systemd/system/lightdm.service",
+            "usr/lib/systemd/system/NetworkManager.service", "usr/lib/systemd/system/systemd-resolved.service",
+            "var/db/pkg/mate-base/mate-panel-1.28.7/CONTENTS",
+        }
+        for case in ("valid", "missing", "private", "no-exec", "empty", "directory", "symlink", "duplicate"):
+            with self.subTest(case=case), tempfile.TemporaryFile() as archive:
+                raw = io.BytesIO()
+                with tarfile.open(fileobj=raw, mode="w") as tree:
+                    for name in sorted(files):
+                        if name == panel and case == "missing":
+                            continue
+                        entry = tarfile.TarInfo("./" + name)
+                        entry.mode = 0o755
+                        contents = name.encode()
+                        if name == panel:
+                            if case == "private":
+                                entry.mode = 0o700
+                            if case == "no-exec":
+                                entry.mode = 0o644
+                            if case == "directory":
+                                entry.type = tarfile.DIRTYPE
+                            if case == "symlink":
+                                entry.type = tarfile.SYMTYPE
+                                entry.linkname = "mate-session"
+                            if case in ("directory", "symlink", "empty"):
+                                contents = b""
+                        entry.size = len(contents)
+                        tree.addfile(entry, io.BytesIO(contents))
+                        if name == panel and case == "duplicate":
+                            tree.addfile(entry, io.BytesIO(contents))
+                subprocess.run(["zstd", "-q", "-c"], input=raw.getvalue(), stdout=archive, check=True)
+                archive.seek(0)
+                if case == "valid":
+                    worker["checked_boot"](archive, boot, packages, "mate")
+                    self.assertEqual(archive.tell(), 0)
+                else:
+                    with self.assertRaisesRegex(Refusal, "MATE panel|mate-panel|lacks a required"):
+                        worker["checked_boot"](archive, boot, packages, "mate")
 
     def test_lxqt_template_permissions_in_the_actual_archive(self):
         worker = run_path(str(TOOLS / "install-reference.py"))

@@ -26,6 +26,8 @@ Ten sam wykonawca zainstalował Gentoo z Hyprlandem 0.57.2 na dedykowanym VDI. W
 
 ## Lokalne prace nad 1.0
 
+Lokalny kreator `0.3.2-dev.30` zainstalował [MATE 1.28.0](docs/kwalifikacja-0.3.md#mate-1280) z Minimal na pustym dysku VirtualBox. Przeszły dwa rozruchy z samego VDI i trzy logowania przez LightDM. [Testy sesji](tests/mate/README.md) objęły panel, Marco, Caję, sieć, dźwięk, blokadę, portal GTK i polkit. Ustawienia `dev.31` poprawiły kontrast terminala w tej VM po kolejnym restarcie. Do sprawdzenia pozostaje świeża instalacja `dev.31`.
+
 Lokalny kreator `0.3.2-dev.28` zainstalował [LXQt 2.4.0](docs/kwalifikacja-0.3.md#lxqt-240-i-supere) z Gentoo Minimal w VirtualBox. Przy pierwszym logowaniu i po restarcie Super+E otworzył katalog domowy w PCManFM-Qt. Na obu rozruchach z samego VDI przeszły kontrole portalu plików, polkit, sieci i dźwięku.
 
 Lokalny kreator `0.3.2-dev.27` zainstalował [Cinnamon 6.6.9](docs/kwalifikacja-0.3.md#cinnamon-669) z Gentoo Minimal w VirtualBox. Sprawdzono trzy rozruchy z samego VDI i cztery logowania przez LightDM do X11 z programowym renderowaniem. Restart z okna Cinnamon przebiegł prawidłowo. Po `systemctl reboot` zamknięcie sesji zajęło około 90 s.
@@ -46,7 +48,7 @@ Publiczne polecenie sprawdzono na obu obrazach. W próbie Minimal użyto UEFI, V
 
 Przenieś archiwum, plik SHA-256 i podpis z `dist/` do środowiska live. Weryfikuj podpis zaufanym publicznym kluczem wydawcy oraz pełnym odciskiem uzyskanym niezależnie od plików do pobrania. Narzędzie `tools/release-signature.sh` uruchamiaj z zaufanych źródeł. Lokalny klucz QA służy wyłącznie do odtworzenia prób opisanych w macierzy. Użyj nazwy faktycznie zbudowanego archiwum. Poniższe polecenia pokazują nazwę bieżącej wersji lokalnej.
 
-    archive=gentoo-installer-0.3.2-dev.28-linux-x86_64.tar.gz
+    archive=gentoo-installer-0.3.2-dev.31-linux-x86_64.tar.gz
     sh /ścieżka/do/zaufanego/release-signature.sh verify "$KEYRING" "$SIGNING_FINGERPRINT" "$archive" &&
     tar -xzf "$archive" &&
     cd "${archive%.tar.gz}" &&

@@ -34,12 +34,13 @@ PIPEWIRE_ATOM = "=media-video/pipewire-1.6.12"
 PLASMA_ROOTS = (
     "=kde-plasma/plasma-meta-6.7.6", "=kde-plasma/kwin-6.7.6-r1", "=kde-plasma/plasma-workspace-6.7.6-r1",
     "kde-apps/dolphin", "kde-apps/konsole",
+    # virtual/minizip accepts zlib or minizip-ng. An explicit zlib keeps the online and offline plans identical.
+    "sys-libs/zlib",
     PIPEWIRE_ATOM, "media-video/wireplumber", "media-fonts/noto",
 )
 PLASMA_USE = (
     "kde-plasma/plasma-meta systemd -elogind display-manager sddm networkmanager bluetooth pulseaudio xwayland\n"
     "media-video/pipewire X sound-server\n"
-    "sys-libs/minizip-ng compat\n"
 )
 PLASMA_SESSION_FILES = {
     "usr/bin/sddm", "usr/bin/kwin_wayland", "usr/bin/plasmashell", "usr/bin/startplasma-wayland",

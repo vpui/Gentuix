@@ -3,6 +3,7 @@
 ## Development
 
 - Local `0.3.2-dev.36` moves every profile to the stage3 of 20 December 2026 and to one Gentoo tree, `f5a036f` of 27 December. The kernel is 6.18.68, GNOME 50.5, NVIDIA 580.196.11 and 595.112.13, and Intel microcode 20261110. Source builds for Plasma in a virtual machine drop from 106 to 12, and GNOME no longer builds WebKitGTK.
+- The Minimal graphics recipe uses the official LiveGUI of 20 December 2026. The bootstrap and kexec helper also accept Minimal `20261220` with kernel 6.18.68.
 - PipeWire 1.6.12 contains the X11 logout fix, so Plasma and LXQt use the signed binary instead of a patched build.
 - Prepared systems now carry the tree revision in their file name. Systems prepared by earlier versions stay in the workspace and are not reused. Hyprland material needs a new preparation on this tree, which has not been tested.
 - `tools/survey-packages.py --write` reviews the source and binary plans together, because an alternative dependency can differ between them. A refused plan prints Portage's explanation.

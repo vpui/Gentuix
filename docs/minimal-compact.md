@@ -6,7 +6,7 @@ Po zmianie jądra dracut ponownie montuje oryginalne ISO Minimal i jego nakładk
 
 ## Uruchomienie w VirtualBox
 
-Przygotuj bezdyskową VM amd64 z UEFI, VMSVGA bez 3D, tabletem USB, 3072 MiB RAM i NAT. Ścieżka przyjmuje oficjalne Minimal `20261101T164556Z` z jądrem `6.18.57` oraz `20261129T170102Z` z jądrem `6.18.65`. Dla obrazu `20261129` użyj jednego vCPU. Wymagany jest zastany stan Secure Boot 0. [Minimal 20261101](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261101T164556Z/) · [Minimal 20261129](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261129T170102Z/)
+Przygotuj bezdyskową VM amd64 z UEFI, VMSVGA bez 3D, tabletem USB, 3072 MiB RAM i NAT. Ścieżka przyjmuje oficjalne Minimal `20261101T164556Z` z jądrem `6.18.57`, `20261129T170102Z` z jądrem `6.18.65` oraz `20261220T170102Z` z jądrem `6.18.68`. Dla obrazów `20261129` i `20261220` użyj jednego vCPU. Wymagany jest zastany stan Secure Boot 0. [Minimal 20261101](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261101T164556Z/) · [Minimal 20261129](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261129T170102Z/) · [Minimal 20261220](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261220T170102Z/)
 
 Na lokalnej konsoli administratora użyj zweryfikowanego [bootstrapu wydania](bootstrap.md). Publiczna ścieżka wymaga dostępu do GitHuba i do przynajmniej jednego lustra Gentoo z przypiętym obrazem. Pozostaw w napędzie tylko oficjalne Minimal. Bootstrap pokazuje rozmiar danych Gentoo przed pobraniem i odmawia uruchomienia przy niezgodnym obrazie lub uszkodzonym zakresie.
 
@@ -32,12 +32,13 @@ python3 tools/extract-minimal-source.py "$LIVEGUI_ISO" "$WORK/iso" --signature "
 unsquashfs -processors 2 -no-xattrs -d "$WORK/source" "$WORK/iso/image.squashfs" \
     bin lib lib64 usr/bin usr/lib/modules usr/lib/gcc 'usr/lib64/*.so*' usr/lib64/xorg/modules \
     usr/share/X11 usr/share/xkeyboard-config-2 usr/share/libinput usr/share/mime \
-    usr/share/i18n/locales usr/share/i18n/charmaps/UTF-8.gz etc/ssl/certs/ca-certificates.crt
+    usr/share/i18n/locales usr/share/i18n/charmaps/UTF-8.gz etc/ssl/certs/ca-certificates.crt \
+    etc/ld.so.conf 'etc/ld.so.conf.d/*'
 bash tools/build-minimal-runtime.sh "$WORK/iso" "$WORK/source" build/minimal-recipe "$LIVEGUI_ISO"
 make minimal-bundle source-bundle MINIMAL_RUNTIME=build/minimal-recipe
 ```
 
-Ekstrakcję i indeksowanie wykonaj na systemie plików Linuksa z konta administratora, żeby zachować identyfikatory i tryby plików. `--signature` wskazuje oryginalny podpis Gentoo dla wybranego ISO. Receptura przyjmuje drzewo z jednym jądrem. Ustaw `WORK` na prywatny katalog roboczy. [Źródło i podpis LiveGUI 20261129](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261129T170102Z/)
+Ekstrakcję i indeksowanie wykonaj na systemie plików Linuksa z konta administratora, żeby zachować identyfikatory i tryby plików. `--signature` wskazuje oryginalny podpis Gentoo dla wybranego ISO. Receptura przyjmuje drzewo z jednym jądrem. Ustaw `WORK` na prywatny katalog roboczy. Od `0.3.2-dev.36` receptura wskazuje LiveGUI `20261220T170102Z`, a jego podpis jest w `data/bootstrap/livegui-20261220.iso.asc`. [Źródło i podpis LiveGUI 20261220](https://distfiles.gentoo.org/releases/amd64/autobuilds/20261220T170102Z/)
 
 ## Pełny pakiet do kwalifikacji lokalnej
 

@@ -96,3 +96,10 @@ System docelowy w próbie `dev.33` pochodził z Ubuntu i używał konfiguracji d
 - Jądro załadowało kod modułu `nvidia` bez błędów symboli i zgłosiło `No NVIDIA GPU found`. Emulowany komputer nie ma karty NVIDIA.
 
 Przygotowanie działało w kontenerze. Pominięto tam kontrolę maszyny wirtualnej i nośnika live oraz dodano certyfikat serwera proxy. Skrypt próby wywołał funkcje wykonawcy bezpośrednio, bez kreatora i bez ponownej kontroli stage3. Obraz, przyspieszenie 3D, zawieszanie i dźwięk na fizycznej karcie NVIDIA pozostają do sprawdzenia.
+
+### Profil Intel i gałąź NVIDIA 580
+
+27 grudnia 2026 kod `dev.35` przygotował w tym samym kontenerze jeszcze dwa pełne systemy Gentoo z Xfce.
+
+- Profil `open`, używany dla układów Intel, zainstalowano na emulowanym laptopie z UEFI i NVMe. System uruchomił się z samego dysku do LightDM, a logowanie otworzyło sesję Xfce. `systemctl is-system-running` zwróciło `running`. Jądro załadowało moduły `i915`, `xe`, `iwlwifi`, `btintel` i `snd_sof_pci_intel_mtl`. Emulowany komputer nie ma tych urządzeń, więc próba nie potwierdza obrazu, Wi-Fi ani dźwięku na sprzęcie Intel.
+- Profil `nvidia-580` ukończył przygotowanie. Moduły 580.196.07 skompilowały się dla jądra `6.18.65-gentoo-dist-bin`. Tego systemu nie instalowano.

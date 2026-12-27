@@ -29,5 +29,7 @@ jobs:
           persist-credentials: false
       - name: Resolve every profile against today's binhost
         run: |
-          sudo install -d -m 700 /mnt/gentuix-survey
-          sudo python3 tools/survey-packages.py /mnt/gentuix-survey
+          # The tools refuse code and keys that an ordinary account can change.
+          sudo install -d -m 700 /root/gentuix /mnt/gentuix-survey
+          git archive HEAD | sudo tar -x --no-same-owner --no-same-permissions -C /root/gentuix
+          sudo python3 /root/gentuix/tools/survey-packages.py /mnt/gentuix-survey

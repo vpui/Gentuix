@@ -43,7 +43,7 @@ W chroot z tego stage3 sprawdzono dodanie `dhcpcd` 10.5.2 do runlevelu `default`
 
 Lokalny kod `0.3.2-dev.19` wiąże konsolowy OpenRC z własnym manifestem, przypiętym stage3, ustawieniami instalacji kernela i usługą dhcpcd. Wykonawca i bramka odrzucają niezgodność init ze stage3 i konfiguracją pakietów. Testy obejmują tworzenie konfiguracji OpenRC, wybór i walidację, a także rozdzielone ustawienia języka, regionu, strefy i układów `de`, `pl`, `us`. Pełna instalacja i rozruch z dysku są kryteriami kwalifikacji tego kandydata.
 
-Kreator pokazuje wszystkie kontrolery grafiki PCI, identyfikatory producenta i urządzenia oraz bieżący sterownik. Test modelu obejmuje układ z dwoma GPU, urządzenie bez sterownika i pominięcie kontrolera sieciowego. Przypisanie sterowników dla konfiguracji wieloukładowych i działanie na fizycznych GPU pozostają do sprawdzenia.
+Kreator pokazuje wszystkie kontrolery grafiki PCI, identyfikatory producenta i urządzenia oraz bieżący sterownik. Test modelu obejmuje układ z dwoma GPU, urządzenie bez sterownika i pominięcie kontrolera sieciowego. Od `dev.33` wykonawca dobiera otwarte sterowniki albo gałąź NVIDIA 580 lub 595. Działanie na fizycznych GPU pozostaje do sprawdzenia. [Sterowniki i sprzęt](sprzet.md)
 
 ## Kolejność prac
 

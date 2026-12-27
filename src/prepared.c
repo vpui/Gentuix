@@ -140,7 +140,8 @@ gboolean prepared_facts_read(struct json_object *object, PreparedFacts *facts, G
 #define TEXT(key) .key = string_member(object, #key)
 #define BYTES(key) .key = positive_member(object, #key)
     *facts = (PreparedFacts) {
-        EVIDENCE(virtual_machine), EVIDENCE(live_origin_protected), EVIDENCE(target_idle),
+        EVIDENCE(virtual_machine), EVIDENCE(physical_machine_authorized),
+        EVIDENCE(live_origin_protected), EVIDENCE(target_idle),
         EVIDENCE(target_exclusive), EVIDENCE(boot_chain_verified), TEXT(target_stable_id),
         TEXT(target_topology), TEXT(target_device_number), TEXT(target_layout_sha256),
         BYTES(target_size_bytes), BYTES(workspace_available_bytes), BYTES(physical_ram_bytes),
@@ -218,6 +219,49 @@ static gboolean preferences_valid(struct json_object *configuration)
             member_is(configuration, "timezone", "Europe/Warsaw"));
 }
 
+typedef struct {
+    const char *name;
+    const char *licenses;
+    const char *driver;
+} HardwarePolicy;
+
+/* Keep in step with HARDWARE_PROFILES in tools/reference_hardware.py. */
+static const HardwarePolicy hardware_policies[] = {
+    {"open", "@FREE linux-fw-redistributable intel-ucode", NULL},
+    {"nvidia-580", "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025",
+     "=x11-drivers/nvidia-drivers-580.196.07"},
+    {"nvidia-595", "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025",
+     "=x11-drivers/nvidia-drivers-595.112.07-r2"},
+};
+
+static const HardwarePolicy *hardware_policy(struct json_object *configuration)
+{
+    const char *name = string_member(configuration, "hardware_profile");
+    for (guint i = 0; i < G_N_ELEMENTS(hardware_policies); ++i)
+        if (g_strcmp0(name, hardware_policies[i].name) == 0)
+            return &hardware_policies[i];
+    return NULL;
+}
+
+static gboolean hardware_configuration_valid(struct json_object *configuration)
+{
+    if (!json_object_object_get_ex(configuration, "hardware_profile", NULL))
+        return TRUE;
+    const HardwarePolicy *hardware = hardware_policy(configuration);
+    return hardware && member_is(configuration, "init", "systemd") &&
+           member_is(configuration, "kernel", "gentoo-kernel-bin") &&
+           member_is(configuration, "package_mode", "prefer_binary") &&
+           !member_is(configuration, "desktop_profile", "hyprland") &&
+           !(hardware->driver && member_is(configuration, "desktop_profile", "none"));
+}
+
+/* The reference variants name their VMSVGA renderer. Hardware profiles run the same session without it. */
+static gboolean variant_is(struct json_object *configuration, const char *session)
+{
+    g_autofree char *reference = g_strconcat(session, "-vmsvga", NULL);
+    return member_is(configuration, "desktop_variant", hardware_policy(configuration) ? session : reference);
+}
+
 static gboolean supported_configuration(struct json_object *configuration)
 {
     const char *const fields[] = {
@@ -225,7 +269,7 @@ static gboolean supported_configuration(struct json_object *configuration)
         "libc", "desktop_profile", "profile", "bootloader", "kernel", "initramfs",
         "package_mode", "stability", "licenses", "hostname", "account",
         "system_language", "timezone", "desktop_variant", "regional_formats", "console_keymap",
-        "graphical_keymaps", NULL
+        "graphical_keymaps", "hardware_profile", NULL
     };
     const char *const reference[][2] = {
         {"architecture", "x86_64"}, {"firmware", "uefi"}, {"partitioning", "whole_disk"},
@@ -234,7 +278,7 @@ static gboolean supported_configuration(struct json_object *configuration)
         {"initramfs", "dracut"},
     };
 
-    if (!fields_allowed(configuration, fields))
+    if (!fields_allowed(configuration, fields) || !hardware_configuration_valid(configuration))
         return FALSE;
     for (guint i = 0; i < G_N_ELEMENTS(reference); ++i)
         if (!member_is(configuration, reference[i][0], reference[i][1]))
@@ -248,25 +292,25 @@ static gboolean supported_configuration(struct json_object *configuration)
                  !member_is(configuration, "init", "systemd"))
         return FALSE;
     gboolean hyprland = member_is(configuration, "desktop_profile", "hyprland") &&
-                        member_is(configuration, "desktop_variant", "sddm-uwsm-vmsvga") &&
+                        variant_is(configuration, "sddm-uwsm") &&
                         member_is(configuration, "kernel", "gentoo-kernel-bin");
     gboolean plasma = member_is(configuration, "desktop_profile", "plasma") &&
-                      member_is(configuration, "desktop_variant", "sddm-wayland-vmsvga") &&
+                      variant_is(configuration, "sddm-wayland") &&
                       member_is(configuration, "kernel", "gentoo-kernel-bin") &&
                       member_is(configuration, "package_mode", "prefer_binary");
     gboolean gnome = member_is(configuration, "desktop_profile", "gnome") &&
-                     member_is(configuration, "desktop_variant", "gdm-wayland-vmsvga") &&
+                     variant_is(configuration, "gdm-wayland") &&
                      member_is(configuration, "kernel", "gentoo-kernel-bin") &&
                      member_is(configuration, "package_mode", "prefer_binary");
     gboolean lightdm_x11 = (member_is(configuration, "desktop_profile", "xfce") ||
                             member_is(configuration, "desktop_profile", "mate") ||
                             member_is(configuration, "desktop_profile", "cinnamon") ||
                             member_is(configuration, "desktop_profile", "i3")) &&
-                           member_is(configuration, "desktop_variant", "lightdm-x11-vmsvga") &&
+                           variant_is(configuration, "lightdm-x11") &&
                            member_is(configuration, "kernel", "gentoo-kernel-bin") &&
                            member_is(configuration, "package_mode", "prefer_binary");
     gboolean lxqt = member_is(configuration, "desktop_profile", "lxqt") &&
-                    member_is(configuration, "desktop_variant", "sddm-x11-openbox-vmsvga") &&
+                    variant_is(configuration, "sddm-x11-openbox") &&
                     member_is(configuration, "kernel", "gentoo-kernel-bin") &&
                     member_is(configuration, "package_mode", "prefer_binary");
     const char *profile = plasma ? "default/linux/amd64/23.0/desktop/plasma/systemd" :
@@ -493,6 +537,7 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     gboolean lightdm_x11 = xfce || mate || cinnamon || i3;
     gboolean online_desktop = plasma || gnome || lxqt || lightdm_x11;
     gboolean requires_pipewire_bell_patch = plasma || lxqt;
+    const HardwarePolicy *hardware = hardware_policy(configuration);
     g_autoptr(GHashTable) accepted = g_hash_table_new(g_str_hash, g_str_equal);
 
     if (!fields_allowed(resolution, fields) || !lowercase_hex(revision, 40) ||
@@ -501,11 +546,11 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         !json_object_is_type(packages, json_type_array) || !json_object_array_length(packages))
         return reject(error, PREPARED_ARTIFACTS, "The pinned, verified package closure is missing or has changed.");
     if (!member_is(configuration, "stability", "stable") ||
-        !member_is(configuration, "licenses", "@FREE") ||
+        !member_is(configuration, "licenses", hardware ? hardware->licenses : "@FREE") ||
         !mode || (!g_str_equal(mode, "prefer_binary") && !g_str_equal(mode, "binary_only") &&
                   !g_str_equal(mode, "source")) ||
         !json_object_is_type(exceptions, json_type_array))
-        return reject(error, PREPARED_POLICY, "The reference profiles require stable keywords and @FREE licenses.");
+        return reject(error, PREPARED_POLICY, "The profile requires stable keywords and exactly the licenses of its drivers.");
 
     if (hyprland) {
         if (g_str_equal(mode, "binary_only") ||
@@ -535,6 +580,13 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     if (openrc) {
         g_hash_table_add(accepted, "=net-misc/dhcpcd-10.5.2");
         g_hash_table_add(accepted, "=sys-kernel/installkernel-68-r1");
+    }
+    if (hardware) {
+        g_hash_table_add(accepted, "=sys-firmware/intel-microcode-20260925_p20260925");
+        g_hash_table_add(accepted, "=sys-firmware/sof-firmware-2026.09.2");
+        g_hash_table_add(accepted, "=sys-kernel/linux-firmware-20261019");
+        if (hardware->driver)
+            g_hash_table_add(accepted, (gpointer)hardware->driver);
     }
     if (plasma) {
         const char *const plasma_packages[] = {
@@ -647,6 +699,10 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
                          !g_hash_table_contains(accepted, atom))) ||
             (has_repository && !member_is(entry, "repository", overlay ? "hyproverlay" : "gentoo")))
             return reject(error, PREPARED_POLICY, "The package repository is outside the verified profile.");
+        if (g_str_has_prefix(atom, "=x11-drivers/nvidia-drivers-") &&
+            (!hardware || g_strcmp0(atom, hardware->driver) ||
+             !use_has_flag(use, "modules") || !use_has_flag(use, "dist-kernel")))
+            return reject(error, PREPARED_POLICY, "The NVIDIA driver does not match the approved hardware profile.");
         if (openrc && g_str_has_prefix(atom, "=sys-apps/openrc-"))
             openrc_package = TRUE;
         if (openrc && g_str_equal(atom, "=sys-kernel/installkernel-68-r1") &&
@@ -732,8 +788,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     if (openrc && (!openrc_package || g_hash_table_size(accepted)))
         return reject(error, PREPARED_POLICY, "The OpenRC closure needs OpenRC, dhcpcd and the matching installkernel.");
     if (g_hash_table_size(accepted))
-        return reject(error, PREPARED_POLICY, online_desktop ?
-                      "The verified closure is missing packages needed by the desktop session." :
+        return reject(error, PREPARED_POLICY, online_desktop || hardware ?
+                      "The verified closure is missing packages needed by the desktop session or its hardware." :
                       "An exception does not correspond to a package in the verified closure.");
     if (hyprland && !vmsvga_mesa)
         return reject(error, PREPARED_POLICY, "The package closure does not provide Mesa for VMSVGA and Wayland.");
@@ -744,10 +800,12 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
            reject(error, PREPARED_ARTIFACTS, "The package table does not match its verified digest.");
 }
 
-static const char *runtime_problem(const PreparedFacts *facts)
+static const char *runtime_problem(const PreparedFacts *facts, struct json_object *configuration)
 {
-    if (!facts || facts->virtual_machine != PREPARED_YES)
-        return "The reference installer requires a positively identified VM.";
+    if (!facts || (facts->virtual_machine != PREPARED_YES &&
+                   (facts->virtual_machine != PREPARED_NO || facts->physical_machine_authorized != PREPARED_YES ||
+                    !hardware_policy(configuration))))
+        return "The installer requires a positively identified VM, or an authorized machine with a hardware profile.";
     if (facts->live_origin_protected == PREPARED_NO)
         return "The target conflicts with the protected live environment.";
     if (facts->live_origin_protected != PREPARED_YES)
@@ -776,7 +834,7 @@ gboolean prepared_plan_check(const char *payload, gsize length, const PreparedFa
     };
     struct json_object *configuration = member(root, "configuration");
     gboolean pass = FALSE;
-    const char *problem = runtime_problem(facts);
+    const char *problem = runtime_problem(facts, configuration);
 
     if (member_is(root, "state", "draft") || positive_member(root, "schema_version") == 1)
         reject(error, PREPARED_DRAFT, "A draft has no execution authority. Prepare the artifacts and resolve the plan.");

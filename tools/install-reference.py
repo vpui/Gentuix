@@ -17,17 +17,20 @@ from pathlib import Path
 from runpy import run_path
 from uuid import uuid4
 
+from reference_hardware import (HARDWARE_PROFILES, graphics_adapters, licenses, nvidia_branch, required_files,
+                                select)
 from reference_profiles import (CONSOLE_PROFILE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_PROFILE,
                                 LXQT_OPENBOX_SHA256, LXQT_OPENBOX_TEMPLATE, MATE_PANEL, online_material,
                                 PIPEWIRE_BELL_DESKTOPS, PIPEWIRE_BELL_PATCH_DIRS,
                                 PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET,
-                                POLKIT_ADMIN_RULE, POLKIT_ADMIN_RULE_PATH)
+                                POLKIT_ADMIN_RULE, POLKIT_ADMIN_RULE_PATH,
+                                hardware_supported, session_variant)
 from reference_sources import (
     OPENRC_STAGE, SYSTEMD_STAGE, open_regular, repository_pin, verify_stage as check_stage, workspace_sources,
 )
 from reference_storage import (
-    GIB, MIB, SAFE_ENV, Refusal, assert_same, check_fixture, identity, lock,
-    mounts, open_partition, read, run, sys_block, workspace_mount,
+    GIB, MIB, SAFE_ENV, Refusal, assert_same, authorize_physical_machine, check_fixture, identity, lock,
+    mounts, open_partition, physical_machine, read, reference_vm, run, sys_block, workspace_mount,
 )
 from reference_wizard import (
     PROTOCOL, preferences, protected_path, receive, serve, verify_selection,
@@ -146,7 +149,7 @@ def inspect_system_tree(archive, measured_paths, patch_paths):
     return entries, checksums
 
 
-def checked_boot(archive, boot, resolution, desktop="none", *, init="systemd"):
+def checked_boot(archive, boot, resolution, desktop="none", *, init="systemd", hardware=None):
     for key in ("kernel", "initramfs"):
         if not isinstance(boot.get(key), str) or not re.fullmatch(r"boot/[A-Za-z0-9_.+-]+", boot[key]):
             raise Refusal(f"The manifest has an invalid {key} path.")
@@ -175,6 +178,10 @@ def checked_boot(archive, boot, resolution, desktop="none", *, init="systemd"):
     reference = ONLINE_DESKTOPS.get(desktop)
     if reference:
         expected.update(reference.session_files)
+    if hardware:
+        expected.update(required_files(hardware, boot["version"]))
+        if desktop == "cinnamon":
+            expected.add("usr/share/xsessions/cinnamon.desktop")
     if not expected.issubset(entries) or not ({"usr/bin/grub-install", "usr/sbin/grub-install"} & entries):
         raise Refusal("The prepared filesystem lacks a required boot or system configuration file.")
     units = []
@@ -219,6 +226,16 @@ def manifest_path(workspace, relative):
 def desktop_configuration(material):
     profile = material.get("desktop_profile", "none")
     variant = material.get("desktop_variant")
+    if "hardware_profile" in material:
+        hardware = material["hardware_profile"]
+        if not isinstance(profile, str) or not isinstance(hardware, str) or not hardware_supported(profile, hardware):
+            raise Refusal("The preparation uses an unsupported hardware profile.")
+        configuration = {"desktop_profile": profile, "hardware_profile": hardware}
+        if profile != "none":
+            configuration["desktop_variant"] = session_variant(profile, hardware)
+        if variant != configuration.get("desktop_variant"):
+            raise Refusal("The preparation uses an unsupported desktop variant.")
+        return configuration
     if profile == "none" and "desktop_variant" not in material:
         return {"desktop_profile": profile}
     reference = ONLINE_DESKTOPS.get(profile) if isinstance(profile, str) else None
@@ -234,7 +251,11 @@ def material_init(material, desktop):
     raise Refusal("The preparation uses an unsupported desktop and init combination.")
 
 
-def check_desktop_fixture(desktop):
+def check_desktop_fixture(desktop, hardware=None):
+    if hardware:
+        if HARDWARE_PROFILES[hardware].driver and nvidia_branch(graphics_adapters()) != hardware:
+            raise Refusal("The prepared NVIDIA driver does not support the graphics card in this computer.")
+        return
     if desktop == "none":
         return
     devices = Path("/sys/bus/pci/devices")
@@ -261,10 +282,11 @@ def resolve_material(args, workspace, stack):
     metadata_path = manifest_path(workspace, args.material)
     protected_path(metadata_path)
     _, material = read_document(metadata_path)
-    desktop = desktop_configuration(material)["desktop_profile"]
+    prepared = desktop_configuration(material)
+    desktop, hardware = prepared["desktop_profile"], prepared.get("hardware_profile")
     init = material_init(material, desktop)
     stage_pin = OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE
-    check_desktop_fixture(desktop)
+    check_desktop_fixture(desktop, hardware)
     check_desktop_adapter(desktop)
     staged = material["system_tree"]
     archive_path = manifest_path(workspace, staged["path"])
@@ -284,7 +306,7 @@ def resolve_material(args, workspace, stack):
     resolution = material["dependency_resolution"]
     if resolution["repository_revision"] != repository_pin(desktop).revision:
         raise Refusal("This reference path requires the pinned Gentoo tree.")
-    checked_boot(archive, material["boot"], resolution, desktop, init=init)
+    checked_boot(archive, material["boot"], resolution, desktop, init=init, hardware=hardware)
     return material, archive
 
 
@@ -327,7 +349,7 @@ def make_plan(args, material, disk):
         **desktop,
         "bootloader": "grub", "kernel": material.get("kernel_package", "gentoo-kernel"), "initramfs": "dracut",
         "package_mode": material.get("package_mode", "binary_only"),
-        "stability": "stable", "licenses": "@FREE", "hostname": args.hostname,
+        "stability": "stable", "licenses": licenses(desktop.get("hardware_profile")), "hostname": args.hostname,
         "account": args.account, "system_language": args.system_language, "timezone": args.timezone,
     }
     for field in ("regional_formats", "console_keymap", "graphical_keymaps"):
@@ -362,7 +384,8 @@ def facts_for(workspace, material, target, *, exclusive):
     vfs = os.statvfs(workspace)
     tree = material["system_tree"]
     return {
-        "virtual_machine": True, "live_origin_protected": True, "target_idle": True,
+        "virtual_machine": reference_vm(), "physical_machine_authorized": physical_machine(),
+        "live_origin_protected": True, "target_idle": True,
         "target_exclusive": exclusive, "boot_chain_verified": True,
         "target_stable_id": target["stable_id"], "target_topology": target["topology"],
         "target_device_number": target["device_number"],
@@ -485,13 +508,14 @@ def desktop_config_path(root, relative):
     return parent / parts[-1]
 
 
-def configure_vm_desktop(root, display_manager, settings):
+def configure_desktop(root, display_manager, settings, hardware=None):
     files = {
         "etc/NetworkManager/conf.d/80-gentuix-dns.conf": "[main]\ndns=systemd-resolved\n",
-        "etc/environment.d/80-gentuix-vmsvga.conf": "LIBGL_ALWAYS_SOFTWARE=true\n",
         POLKIT_ADMIN_RULE_PATH: POLKIT_ADMIN_RULE,
         **settings,
     }
+    if hardware is None:
+        files["etc/environment.d/80-gentuix-vmsvga.conf"] = "LIBGL_ALWAYS_SOFTWARE=true\n"
     for relative, content in files.items():
         write_target(desktop_config_path(root, relative), content)
     systemctl = ("chroot", str(root), "systemctl", "--root=/")
@@ -501,11 +525,11 @@ def configure_vm_desktop(root, display_manager, settings):
     run(*systemctl, "set-default", "graphical.target")
 
 
-def configure_plasma_session(root, layouts):
-    configure_vm_desktop(root, ONLINE_DESKTOPS["plasma"].display_manager, {
+def configure_plasma_session(root, layouts, hardware=None):
+    configure_desktop(root, ONLINE_DESKTOPS["plasma"].display_manager, {
         "etc/sddm.conf.d/80-gentuix.conf": "[General]\nDisplayServer=x11\n",
         "etc/xdg/kxkbrc": f"[Layout]\nUse=true\nLayoutList={layouts}\n",
-    })
+    }, hardware)
 
 
 def configure_dconf_defaults(root, filename, content):
@@ -521,9 +545,9 @@ def configure_dconf_defaults(root, filename, content):
     run("chroot", str(root), "dconf", "update", umask=0o022)
 
 
-def configure_gnome_session(root, layouts):
+def configure_gnome_session(root, layouts, hardware=None):
     sources = ", ".join(f"('xkb', '{layout}')" for layout in layouts.split(","))
-    configure_vm_desktop(root, ONLINE_DESKTOPS["gnome"].display_manager, {})
+    configure_desktop(root, ONLINE_DESKTOPS["gnome"].display_manager, {}, hardware)
     configure_dconf_defaults(root, "10-input", f"[org/gnome/desktop/input-sources]\nsources=[{sources}]\n")
 
 
@@ -536,16 +560,17 @@ def xorg_keyboard(layouts):
             f'{switch_layout}EndSection\n')
 
 
-def configure_lightdm_session(root, desktop, layouts):
-    session = {"cinnamon": "cinnamon2d", "i3": "gentuix-i3"}.get(desktop, desktop)
+def configure_lightdm_session(root, desktop, layouts, hardware=None):
+    # cinnamon2d renders in software for the VMSVGA guest.
+    session = {"cinnamon": "cinnamon" if hardware else "cinnamon2d", "i3": "gentuix-i3"}.get(desktop, desktop)
     portal = "x-cinnamon" if desktop == "cinnamon" else desktop
     backends = "xapp;gtk" if desktop == "cinnamon" else "gtk"
-    configure_vm_desktop(root, ONLINE_DESKTOPS[desktop].display_manager, {
+    configure_desktop(root, ONLINE_DESKTOPS[desktop].display_manager, {
         "etc/lightdm/lightdm.conf.d/80-gentuix.conf": f"[Seat:*]\nuser-session={session}\n"
                                                      "greeter-session=lightdm-gtk-greeter\nallow-guest=false\n",
         "etc/X11/xorg.conf.d/80-gentuix-keyboard.conf": xorg_keyboard(layouts),
         f"etc/xdg-desktop-portal/{portal}-portals.conf": f"[preferred]\ndefault={backends}\n",
-    })
+    }, hardware)
     if desktop == "mate":
         # Menta renders the default terminal text nearly black on black in the reference VM.
         configure_dconf_defaults(root, "10-mate-terminal",
@@ -555,8 +580,8 @@ def configure_lightdm_session(root, desktop, layouts):
                                  "background-color='#1E1E1E'\n")
 
 
-def configure_lxqt_session(root, layouts):
-    configure_vm_desktop(root, ONLINE_DESKTOPS["lxqt"].display_manager, {
+def configure_lxqt_session(root, layouts, hardware=None):
+    configure_desktop(root, ONLINE_DESKTOPS["lxqt"].display_manager, {
         "etc/sddm.conf.d/80-gentuix.conf": "[General]\nDisplayServer=x11\n",
         "etc/X11/xorg.conf.d/80-gentuix-keyboard.conf": xorg_keyboard(layouts),
         "etc/skel/.config/lxqt/session.conf": "[General]\nwindow_manager=openbox\nleave_confirmation=true\n",
@@ -564,7 +589,7 @@ def configure_lxqt_session(root, layouts):
         # LXQt searches /etc/xdg:/usr/share before the portal's sysconfdir.
         "etc/xdg/xdg-desktop-portal/portals.conf":
             "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=lxqt;gtk\n",
-    })
+    }, hardware)
 
 
 def configure_openrc_console(root, tty_keymap, locale_settings):
@@ -588,6 +613,7 @@ def configure(root, configuration, root_uuid, esp_uuid, password):
     language, zone = configuration["system_language"], configuration["timezone"]
     desktop = configuration.get("desktop_profile", "none")
     init = material_init(configuration, desktop)
+    hardware = configuration.get("hardware_profile")
     polish = language.startswith("pl")
     region = configuration.get("regional_formats", language)
     tty_keymap = configuration.get("console_keymap", "pl" if polish else "us")
@@ -628,9 +654,11 @@ def configure(root, configuration, root_uuid, esp_uuid, password):
     # Gentoo's login shell sources the environment generated from /etc/env.d.
     run("chroot", str(root), "env-update")
     if desktop == "lxqt":
-        configure_lxqt_session(root, layouts)
+        configure_lxqt_session(root, layouts, hardware)
     name = configuration["account"]
-    run("chroot", str(root), "useradd", "-m", "-G", "wheel", "-s", "/bin/bash", "--", name)
+    # The proprietary driver restricts its device nodes to the video group.
+    groups = "wheel,video" if hardware and HARDWARE_PROFILES[hardware].driver else "wheel"
+    run("chroot", str(root), "useradd", "-m", "-G", groups, "-s", "/bin/bash", "--", name)
     # PAM may print password suggestions and policy messages. Keep the
     # authentication tools' output out of the installation transcript.
     try:
@@ -650,11 +678,11 @@ def configure(root, configuration, root_uuid, esp_uuid, password):
                                   language="pl" if polish else "en",
                                   vmsvga_software=configuration["desktop_variant"] == HYPRLAND_VARIANT)
     elif desktop == "plasma":
-        configure_plasma_session(root, layouts)
+        configure_plasma_session(root, layouts, hardware)
     elif desktop == "gnome":
-        configure_gnome_session(root, layouts)
+        configure_gnome_session(root, layouts, hardware)
     elif desktop in {"xfce", "mate", "cinnamon", "i3"}:
-        configure_lightdm_session(root, desktop, layouts)
+        configure_lightdm_session(root, desktop, layouts, hardware)
     world = root / "var/lib/portage/world"
     packages = set(world.read_text(encoding="ascii").splitlines()) if world.is_file() else set()
     packages.update({"app-admin/sudo", "sys-boot/grub", "sys-kernel/dracut",
@@ -675,14 +703,16 @@ def mount_runtime(root, scope):
         scope.callback(unmount_owned, destination, number)
 
 
-def install_grub(root, boot, root_uuid):
+def install_grub(root, boot, root_uuid, hardware=None):
+    # The reference VM records its boot on a serial port. A real computer shows messages on the screen.
+    console = "console=tty0" if hardware else "console=tty0 console=ttyS0,115200n8"
     run("chroot", str(root), "grub-install", "--target=x86_64-efi", "--efi-directory=/efi",
         "--boot-directory=/boot", "--bootloader-id=Gentoo", "--removable", "--no-nvram")
     config = root / "boot/grub/grub.cfg"
     write_target(config, "set timeout=3\nset default=0\n"
                  "menuentry 'Gentoo Linux (reference)' {\n"
                  f"    search --no-floppy --fs-uuid --set=root {root_uuid}\n"
-                 f"    linux /{boot['kernel']} root=UUID={root_uuid} ro console=tty0 console=ttyS0,115200n8\n"
+                 f"    linux /{boot['kernel']} root=UUID={root_uuid} ro {console}\n"
                  f"    initrd /{boot['initramfs']}\n"
                  "}\n")
     efi = root / "efi/EFI/BOOT/BOOTX64.EFI"
@@ -731,7 +761,8 @@ def perform(args, workspace, plan, archive, target_fd, digest, password, report)
                     mount_runtime(root, runtime)
                     stage(log, "configure_locale_accounts_network", lambda: configure(
                         root, plan["configuration"], root_uuid, esp_uuid, password), report)
-                    stage(log, "install_uefi_fallback", lambda: install_grub(root, plan["boot"], root_uuid), report)
+                    stage(log, "install_uefi_fallback", lambda: install_grub(
+                        root, plan["boot"], root_uuid, plan["configuration"].get("hardware_profile")), report)
                 stage(log, "sync_target", lambda: run("sync", "-f", str(root)), report)
                 stage(log, "sync_efi", lambda: run("sync", "-f", str(root / "efi")), report)
             stage(log, "verify_target_and_unmount", root.rmdir, report)
@@ -843,12 +874,15 @@ def wizard_session(connection, args, workspace, authorized_disk):
             verify_selection(request["selection"], disk)
             check_floor(disk)
             require_inactive_target(workspace, disk)
+            hardware = None
             if getattr(args, "prepare_console", False):
                 desktop = selected.desktop_profile
-                name = online_material(desktop, selected.init)
+                hardware = select(selected.graphics_driver, graphics_adapters(), physical=physical_machine())
+                name = online_material(desktop, selected.init, hardware)
                 if name is None:
-                    raise Refusal("The selected profile requires a separately prepared reference.")
-                check_desktop_fixture(desktop)
+                    raise Refusal("The selected profile has no automatic preparation for these graphics drivers. "
+                                  "Choose another desktop or the automatic drivers.")
+                check_desktop_fixture(desktop, hardware)
                 args = argparse.Namespace(**{**vars(args), "material": name})
                 manifest = workspace / args.material
                 if not manifest.exists() and not manifest.is_symlink():
@@ -856,11 +890,15 @@ def wizard_session(connection, args, workspace, authorized_disk):
                     protected_path(script)
                     prep = run_path(str(script))
                     prep["prepare_official"](workspace, lambda stage: report("preparing", stage=stage),
-                                             desktop=desktop, init=selected.init)
+                                             desktop=desktop, init=selected.init, hardware=hardware)
+            elif selected.graphics_driver != "auto":
+                raise Refusal("The prepared Hyprland reference supports only the automatic graphics drivers.")
             if not report("verifying"):
                 return False
             material, archive = resolve_material(args, workspace, stack)
-            if (desktop_configuration(material)["desktop_profile"] != selected.desktop_profile
+            prepared = desktop_configuration(material)
+            if (prepared["desktop_profile"] != selected.desktop_profile
+                    or prepared.get("hardware_profile") != hardware
                     or material.get("kernel_package") != "gentoo-kernel-bin"
                     or material.get("package_mode") != "prefer_binary"):
                 raise Refusal("The prepared system does not match the selected reference profile and package policy.")
@@ -899,6 +937,8 @@ def main():
     parser.add_argument("--material", default="prepared-reference.json")
     parser.add_argument("--prepare-console", action="store_true",
                         help="prepare the selected online reference profile on demand")
+    parser.add_argument("--physical-machine", action="store_true",
+                        help="experimental: allow another x86-64 UEFI computer. Approval erases the whole target disk")
     parser.add_argument("--target", type=Path, required=True)
     parser.add_argument("--plan-name", default="install-plan.json")
     parser.add_argument("--hostname", default="gentoo")
@@ -909,7 +949,11 @@ def main():
     if args.prepare_console and (args.action != "serve" or args.material != "prepared-reference.json"):
         parser.error("--prepare-console requires serve with the default reference material.")
     if os.geteuid():
-        raise Refusal("Use the separate reference worker in the root console of the disposable guest.")
+        raise Refusal("Use the separate reference worker in a root console.")
+    if args.physical_machine:
+        if args.action not in ("probe", "serve") or (args.action == "serve" and not args.prepare_console):
+            parser.error("--physical-machine requires probe, or serve with --prepare-console.")
+        authorize_physical_machine()
     if not re.fullmatch(r"[a-zA-Z0-9_.+-]+\.json", args.plan_name):
         raise Refusal("Use a simple JSON plan filename in the dedicated workspace.")
     check_fixture()

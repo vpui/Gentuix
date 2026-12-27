@@ -14,6 +14,7 @@ const OptionSpec options[OPT_COUNT] = {
     [OPT_LANGUAGE] = {"installer_language", PAGE_WELCOME, LEVEL_GUIDED, KIND_LANGUAGE, "pl", NULL, FALSE},
     [OPT_LEVEL] = CHOICE("view_level", PAGE_WELCOME, LEVEL_GUIDED, "guided", "guided|custom|expert"),
     [OPT_TEXT_SCALE] = CHOICE("text_scale", PAGE_WELCOME, LEVEL_GUIDED, "system", "system|125|150"),
+    [OPT_GRAPHICS] = CHOICE("graphics_driver", PAGE_HARDWARE, LEVEL_GUIDED, "auto", "auto|nvidia"),
     [OPT_PROFILE] = {"desktop_profile", PAGE_DESKTOP, LEVEL_GUIDED, KIND_PROFILE, "hyprland", NULL, FALSE},
     [OPT_INIT] = CHOICE("init", PAGE_BASE, LEVEL_GUIDED, "systemd", "openrc|systemd"),
     [OPT_LIBC] = CHOICE("libc", PAGE_BASE, LEVEL_EXPERT, "glibc", "glibc|musl"),

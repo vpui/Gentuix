@@ -3,6 +3,8 @@
 
 from typing import NamedTuple
 
+from reference_hardware import HARDWARE_PROFILES
+
 
 CONSOLE_PROFILE = "default/linux/amd64/23.0/desktop/systemd"
 OPENRC_CONSOLE_PROFILE = "default/linux/amd64/23.0/desktop"
@@ -327,7 +329,21 @@ ONLINE_MATERIALS = {"none": "prepared-reference.json",
                     "lxqt": f"prepared-lxqt-{PIPEWIRE_BELL_REVISION[:8]}-2-{LXQT_OPENBOX_SHA256[:8]}.json"}
 
 
-def online_material(desktop, init):
+def session_variant(desktop, hardware):
+    """The reference variants name their VMSVGA renderer. Hardware profiles use the same session without it."""
+    variant = ONLINE_DESKTOPS[desktop].variant
+    return variant.removesuffix("-vmsvga") if hardware else variant
+
+
+def hardware_supported(desktop, hardware):
+    return hardware in HARDWARE_PROFILES and (desktop in ONLINE_DESKTOPS or (desktop == "none" and hardware == "open"))
+
+
+def online_material(desktop, init, hardware=None):
+    if hardware is not None:
+        if init != "systemd" or not hardware_supported(desktop, hardware):
+            return None
+        return ONLINE_MATERIALS[desktop].removesuffix(".json") + f"-{hardware}.json"
     if init == "openrc" and desktop == "none":
         return "prepared-reference-openrc.json"
     if init == "systemd":

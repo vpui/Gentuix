@@ -212,6 +212,198 @@ class ReferenceWorkerTests(unittest.TestCase):
         self.assertGreaterEqual(elapsed, 5)
         self.assertLessEqual(elapsed, 15)
 
+    def live_mount(self, root, source, *, partition=False):
+        """Create the sysfs view of one live medium and return its mount records."""
+        disk = root / "devices/pci/block" / source
+        live = disk / (source + "1") if partition else disk
+        for path, number in ((disk, "8:16"), (disk / (source + "1"), "8:17")):
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "dev").write_text(number)
+        (disk / (source + "1") / "partition").write_text("1")
+        (root / "loop/loop").mkdir(parents=True)
+        (root / "loop/loop/backing_file").write_text("/run/initramfs/live/image.squashfs")
+        number = (live / "dev").read_text()
+        mount = reference_storage.Mount
+        records = [mount("0:1", Path("/"), "overlay", "LiveOS_rootfs", "rw"),
+                   mount(number, Path("/run/initramfs/live"), "iso9660", f"/dev/{live.name}", "ro"),
+                   mount("7:0", Path("/run/rootfsbase"), "squashfs", "/dev/loop0", "ro")]
+        return records, number, live
+
+    def protect(self, records, number, live, root, *, physical):
+        class Blocks:
+            def __truediv__(self, value):
+                return {"7:0": root / "loop", number: live}.get(value, root / "absent")
+
+        real_stat = os.stat
+
+        def device_stat(path, **options):
+            return SimpleNamespace(st_mode=0) if str(path).startswith("/dev/sd") else real_stat(path, **options)
+
+        with patch.multiple(
+            reference_storage, SYS_BLOCK=Blocks(), sys_block=lambda _: live, device_number=lambda _: number,
+            run=lambda *a, **k: SimpleNamespace(stdout="gentoo-amd64-livegui\n"),
+            read=lambda path: "root=live:CDLABEL=gentoo-amd64-livegui quiet" if str(path) == "/proc/cmdline"
+            else Path(path).read_text().strip(), physical_machine=lambda: physical,
+        ), patch.object(reference_storage.os, "stat", side_effect=device_stat), \
+             patch.object(reference_storage.stat, "S_ISBLK", return_value=True):
+            return reference_storage.protect_live(records)
+
+    def test_usb_live_medium_protects_its_whole_disk_on_a_physical_machine(self):
+        for partition in (False, True):
+            with self.subTest(partition=partition), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                records, number, live = self.live_mount(root, "sdb", partition=partition)
+                protected = self.protect(records, number, live, root, physical=True)
+                self.assertLessEqual({"8:16", "8:17"}, protected)
+
+    def test_usb_live_medium_is_not_accepted_in_the_reference_vm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records, number, live = self.live_mount(root, "sdb")
+            with self.assertRaisesRegex(Refusal, "live origin"):
+                self.protect(records, number, live, root, physical=False)
+
+    def machine(self, product, vendor, *, authorized, secure_boot=b"\0"):
+        variable = SimpleNamespace(read_bytes=lambda: b"\6\0\0\0" + secure_boot)
+        answers = {"product_name": product, "sys_vendor": vendor}
+        with patch.object(reference_storage, "read", side_effect=lambda path: answers[Path(path).name]), \
+             patch.object(reference_storage, "PHYSICAL_AUTHORIZED", authorized), \
+             patch.object(Path, "is_dir", return_value=True), patch.object(Path, "glob", return_value=[variable]):
+            reference_storage.check_fixture()
+            return reference_storage.physical_machine()
+
+    def test_physical_machine_needs_explicit_authorization(self):
+        self.assertFalse(self.machine("VirtualBox", "innotek GmbH", authorized=False))
+        with self.assertRaisesRegex(Refusal, "--physical-machine"):
+            self.machine("ThinkPad X1", "LENOVO", authorized=False)
+        self.assertTrue(self.machine("ThinkPad X1", "LENOVO", authorized=True))
+        self.assertFalse(self.machine("VirtualBox", "innotek GmbH", authorized=True))
+        with self.assertRaisesRegex(Refusal, "Secure Boot"):
+            self.machine("ThinkPad X1", "LENOVO", authorized=True, secure_boot=b"\1")
+
+    def test_nvme_identifier_matches_the_alias_seen_by_the_wizard(self):
+        identifier = "eui.0025385b21404a5d"
+        disk = {"stable_id": "wwn:" + identifier, "device_number": "259:0", "size_bytes": 4096}
+        choice = {"device_number": "259:0", "size_bytes": 4096, "by_id": ["nvme-" + identifier]}
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "dev").write_text("259:0")
+            with patch.object(reference_wizard, "sys_block", return_value=Path(directory)):
+                reference_wizard.verify_selection(choice, disk)
+                for aliases in (["nvme-eui.0000000000000000"], ["ata-" + identifier], []):
+                    with self.subTest(aliases=aliases), self.assertRaisesRegex(Refusal, "differs"):
+                        reference_wizard.verify_selection({**choice, "by_id": aliases}, disk)
+
+    def test_hardware_materials_are_separate_from_the_reference_guest(self):
+        material = run_path(str(TOOLS / "prepare-reference.py"))["online_material"]
+        for desktop in ("none", "plasma", "gnome", "xfce", "lxqt", "mate", "cinnamon", "i3"):
+            names = {material(desktop, "systemd"), material(desktop, "systemd", "open")}
+            if desktop != "none":
+                names |= {material(desktop, "systemd", "nvidia-580"), material(desktop, "systemd", "nvidia-595")}
+            self.assertEqual(len(names), 2 if desktop == "none" else 4)
+            self.assertNotIn(None, names)
+        for desktop, init, hardware in (("none", "systemd", "nvidia-595"), ("none", "openrc", "open"),
+                                        ("hyprland", "systemd", "open"), ("xfce", "systemd", "unknown")):
+            with self.subTest(desktop=desktop, init=init, hardware=hardware):
+                self.assertIsNone(material(desktop, init, hardware))
+
+    def configured_portage(self, desktop, hardware):
+        preparer = run_path(str(TOOLS / "prepare-reference.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            etc = root / "etc/portage"
+            etc.mkdir(parents=True)
+            (etc / "make.conf").touch()
+            (etc / "make.profile").symlink_to("/old/profile")
+            reference = preparer["ONLINE_DESKTOPS"].get(desktop)
+            profile = reference.portage_profile if reference else preparer["PROFILE"]
+            (root / "var/db/repos/gentoo/profiles" / profile).mkdir(parents=True)
+            preparer["configure_portage"](SimpleNamespace(root=root), desktop, hardware=hardware)
+            files = {str(path.relative_to(root)): path.read_text() for path in (root / "etc").rglob("*")
+                     if path.is_file() and not path.is_symlink()}
+        return files
+
+    def test_hardware_preparation_selects_drivers_firmware_and_exact_licences(self):
+        files = self.configured_portage("xfce", "nvidia-595")
+        self.assertIn('VIDEO_CARDS="amdgpu fbdev intel nouveau radeon radeonsi vesa nvidia"', files["etc/portage/make.conf"])
+        self.assertIn('ACCEPT_LICENSE="-* @FREE"', files["etc/portage/make.conf"])
+        self.assertEqual(files["etc/portage/package.license/gentuix-hardware"],
+                         "=sys-kernel/linux-firmware-20261019 linux-fw-redistributable\n"
+                         "=sys-firmware/intel-microcode-20260925_p20260925 intel-ucode\n"
+                         "=x11-drivers/nvidia-drivers-595.112.07-r2 NVIDIA-2025\n")
+        self.assertIn("nvidia-drivers-595.112.07-r2 X dist-kernel modules", files["etc/portage/package.use/gentuix-hardware"])
+        dracut = files["etc/dracut.conf.d/90-gentoo-installer-reference.conf"]
+        self.assertIn('early_microcode="yes"', dracut)
+        self.assertNotIn("fw_dir", dracut)
+        self.assertIn("omit_drivers", dracut)
+
+    def test_reference_guest_preparation_is_unchanged(self):
+        files = self.configured_portage("xfce", None)
+        self.assertIn('VIDEO_CARDS="vmware"', files["etc/portage/make.conf"])
+        self.assertNotIn("etc/portage/package.license/gentuix-hardware", files)
+        self.assertIn('fw_dir="/var/empty"', files["etc/dracut.conf.d/90-gentoo-installer-reference.conf"])
+
+    def test_driver_sources_are_allowed_only_for_their_hardware_profile(self):
+        module = run_path(str(TOOLS / "prepare-reference.py"))
+        read = module["resolution_transactions"]
+        row = "[ebuild  N     ] x11-drivers/nvidia-drivers-595.112.07-r2:0/595::gentoo USE=\"dist-kernel\" 42 KiB\n"
+        self.assertEqual(len(read(row, "xfce", "nvidia-595")), 1)
+        for hardware, line in ((None, row), ("open", row), ("nvidia-580", row),
+                               ("nvidia-595", row.replace("-r2:", "-r3:"))):
+            with self.subTest(hardware=hardware), self.assertRaises(module["PreparationError"]):
+                read(line, "xfce", hardware)
+
+    def test_hardware_plan_is_bound_to_the_prepared_drivers(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        read = worker["desktop_configuration"]
+        desktop = {"desktop_profile": "xfce", "desktop_variant": "lightdm-x11", "hardware_profile": "nvidia-595"}
+        self.assertEqual(read(desktop), desktop)
+        self.assertEqual(read({"desktop_profile": "none", "hardware_profile": "open"}),
+                         {"desktop_profile": "none", "hardware_profile": "open"})
+        for change in ({"desktop_variant": "lightdm-x11-vmsvga"}, {"hardware_profile": "nvidia-390"},
+                       {"desktop_profile": "hyprland", "desktop_variant": "sddm-uwsm"}):
+            with self.subTest(change=change), self.assertRaises(worker["Refusal"]):
+                read({**desktop, **change})
+        with self.assertRaises(worker["Refusal"]):
+            read({"desktop_profile": "none", "hardware_profile": "nvidia-595"})
+
+    def test_hardware_plan_records_every_accepted_licence(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        material = {"desktop_profile": "xfce", "desktop_variant": "lightdm-x11", "hardware_profile": "nvidia-580",
+                    "kernel_package": "gentoo-kernel-bin", "package_mode": "prefer_binary", "stage3": {}, "boot": {},
+                    "dependency_resolution": {}, "system_tree": {"installed_bytes": 1}}
+        args = SimpleNamespace(hostname="gentoo", account="tester", system_language="pl_PL.UTF-8", timezone="UTC")
+        configuration = worker["make_plan"](args, material, {})["configuration"]
+        self.assertEqual(configuration["licenses"], "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025")
+        self.assertEqual(configuration["hardware_profile"], "nvidia-580")
+        self.assertEqual(configuration["desktop_variant"], "lightdm-x11")
+
+    def test_hardware_desktop_uses_the_real_gpu(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_lightdm_session"]
+        rendering = "etc/environment.d/80-gentuix-vmsvga.conf"
+        for hardware, session in ((None, "cinnamon2d"), ("open", "cinnamon")):
+            with self.subTest(hardware=hardware), tempfile.TemporaryDirectory() as directory, \
+                 patch.dict(configure.__globals__, run=Mock()):
+                root = Path(directory)
+                configure(root, "cinnamon", "pl", hardware)
+                self.assertEqual((root / rendering).exists(), hardware is None)
+                self.assertIn(f"user-session={session}\n", (root / "etc/lightdm/lightdm.conf.d/80-gentuix.conf").read_text())
+
+    def test_hardware_boot_entry_keeps_the_console_on_the_screen(self):
+        install_grub = run_path(str(TOOLS / "install-reference.py"))["install_grub"]
+        boot = {"kernel": "boot/vmlinuz-test", "initramfs": "boot/initramfs-test.img"}
+        for hardware, serial in ((None, True), ("open", False)):
+            with self.subTest(hardware=hardware), tempfile.TemporaryDirectory() as directory, \
+                 patch.dict(install_grub.__globals__, run=Mock()):
+                root = Path(directory)
+                (root / "boot/grub").mkdir(parents=True)
+                (root / "efi/EFI/BOOT").mkdir(parents=True)
+                (root / "efi/EFI/BOOT/BOOTX64.EFI").write_bytes(b"loader")
+                install_grub(root, boot, "test-uuid", hardware)
+                config = (root / "boot/grub/grub.cfg").read_text()
+                self.assertIn("root=UUID=test-uuid ro", config)
+                self.assertEqual("console=ttyS0" in config, serial)
+
     def test_target_receives_unique_machine_identity(self):
         configure = run_path(str(TOOLS / "install-reference.py"))["configure"]
         configuration = {
@@ -799,7 +991,8 @@ class ReferenceWorkerTests(unittest.TestCase):
     def wizard_config(self, **changes):
         return dict(reference_wizard.FIXED_OPTIONS, hostname="hypr-test", account="vmadmin",
                     system_language="en_US.UTF-8", regional_formats="pl_PL.UTF-8",
-                    console_keymap="pl", graphical_keymaps="us,pl", timezone="UTC", **changes)
+                    console_keymap="pl", graphical_keymaps="us,pl", timezone="UTC",
+                    **{"graphics_driver": "auto", **changes})
 
     def test_preparation_reports_the_current_step_before_expensive_operations(self):
         build = run_path(str(TOOLS / "prepare-reference.py"))["build_prepared"]
@@ -835,7 +1028,8 @@ class ReferenceWorkerTests(unittest.TestCase):
                   "resolve_packages", "fetch_packages", "verify_packages", "merge_packages", "build_initramfs",
                   "archive_system"]
 
-        def acquire(_workspace, report, *, desktop, init):
+        def acquire(_workspace, report, *, desktop, init, hardware):
+            self.assertIsNone(hardware)
             self.assertEqual(desktop, "none")
             self.assertEqual(init, "systemd")
             for stage in stages:

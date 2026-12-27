@@ -16,6 +16,16 @@ static gboolean equals(const InstallConfig *config, enum Option option, const ch
     return g_str_equal(config_get(config, option), value);
 }
 
+static gboolean has_nvidia_card(const Hardware *hardware)
+{
+    for (guint i = 0; hardware->graphics && i < hardware->graphics->len; ++i) {
+        const GraphicsDevice *device = g_ptr_array_index(hardware->graphics, i);
+        if (g_strcmp0(device->vendor_id, "0x10de") == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 GArray *validate_config(const InstallConfig *config, const DesktopProfile *profile,
                         const Hardware *hardware)
 {
@@ -33,6 +43,8 @@ GArray *validate_config(const InstallConfig *config, const DesktopProfile *profi
 
     if (!g_str_equal(hardware->arch, "x86_64"))
         issue(issues, "issue.arch", PAGE_HARDWARE, TRUE);
+    if (equals(config, OPT_GRAPHICS, "nvidia") && !has_nvidia_card(hardware))
+        issue(issues, "issue.nvidia_missing", PAGE_HARDWARE, TRUE);
     if (!matches(config, OPT_HOST, "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"))
         issue(issues, "issue.hostname", PAGE_BASE, TRUE);
     const gchar *const reserved_accounts[] = {"root", "bin", "daemon", "nobody", "portage", NULL};

@@ -34,6 +34,8 @@ Lokalny kreator `0.3.2-dev.27` zainstalował [Cinnamon 6.6.9](docs/kwalifikacja-
 
 Wersja `0.3.2-dev.4` zainstalowała Gentoo bez pulpitu z kreatora uruchomionego na oficjalnym Minimal. Na dedykowanym VDI w VirtualBox sprawdzono pierwszy rozruch i restart po odłączeniu ISO oraz woluminu roboczego. Próba obejmowała systemd, UEFI, GPT i ext4. Lokalny `0.3.2-dev.19` zainstalował KDE Plasma 6.7.6 z oficjalnego Minimal na nowym VDI. Portage zastosowało poprawkę PipeWire podczas przygotowania. Po odłączeniu ISO i roboczego VDI przeszły trzy rozruchy i pięć logowań przez SDDM do KWin Wayland. Sprawdzono Dolphin, graficzne polkit, blokadę ekranu, portale plików i udostępniania ekranu, Ethernet i dźwięk przez monitor wyjścia AC97. Lokalny `0.3.2-dev.6` przeszedł tę samą ścieżkę z Minimal dla GNOME. Na dwóch rozruchach z docelowego VDI potwierdzono GDM, GNOME Shell z Mutterem 50.6 na Waylandzie, wybór pliku przez portal GNOME, Ethernet i odtwarzanie przez PipeWire. Lokalny `0.3.2-dev.7` zainstalował Xfce 4.20 z tego samego kreatora uruchomionego na oficjalnym Minimal. Dwa rozruchy z VDI w VirtualBox potwierdziły LightDM, Xfwm na X11, polkit, blokadę ekranu, wybór pliku przez portal GTK, Ethernet i odtwarzanie przez PipeWire. [Macierz i kryteria 1.0](docs/stabilne-wydanie.md) · [Procedura lokalnej próby Minimal](docs/kreator-instalacja.md#automatyczne-przygotowanie-wariantu-bez-pulpitu)
 
+Lokalny `0.3.2-dev.33` dodaje sterowniki Intel, AMD i NVIDIA oraz eksperymentalną instalację poza maszyną wirtualną. Zależności są sprawdzone, a próba na fizycznym komputerze pozostaje do wykonania. [Sterowniki i sprzęt](docs/sprzet.md)
+
 ## Uruchomienie z oficjalnego Minimal lub LiveGUI
 
 Aby obejrzeć kreator, uruchom oficjalne ISO Gentoo amd64 `20261129T170102Z` i połącz się z internetem. **Na Minimal poniższe polecenie wymaga maszyny wirtualnej bez dysków twardych.** Wklej je do lokalnej konsoli administratora. Na LiveGUI użyj terminala zalogowanego użytkownika pulpitu. Polecenie sprawdzi SHA-256 skryptu startowego przed wykonaniem. Skrypt zweryfikuje podpis wydawcy i wybrany pakiet.
@@ -48,7 +50,7 @@ Publiczne polecenie sprawdzono na obu obrazach. W próbie Minimal użyto UEFI, V
 
 Przenieś archiwum, plik SHA-256 i podpis z `dist/` do środowiska live. Weryfikuj podpis zaufanym publicznym kluczem wydawcy oraz pełnym odciskiem uzyskanym niezależnie od plików do pobrania. Narzędzie `tools/release-signature.sh` uruchamiaj z zaufanych źródeł. Lokalny klucz QA służy wyłącznie do odtworzenia prób opisanych w macierzy. Użyj nazwy faktycznie zbudowanego archiwum. Poniższe polecenia pokazują nazwę bieżącej wersji lokalnej.
 
-    archive=gentoo-installer-0.3.2-dev.32-linux-x86_64.tar.gz
+    archive=gentoo-installer-0.3.2-dev.33-linux-x86_64.tar.gz
     sh /ścieżka/do/zaufanego/release-signature.sh verify "$KEYRING" "$SIGNING_FINGERPRINT" "$archive" &&
     tar -xzf "$archive" &&
     cd "${archive%.tar.gz}" &&

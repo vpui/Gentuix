@@ -32,6 +32,7 @@ GQuark prepared_error_quark(void);
 
 typedef struct {
     PreparedEvidence virtual_machine;
+    PreparedEvidence physical_machine_authorized;
     PreparedEvidence live_origin_protected;
     PreparedEvidence target_idle;
     PreparedEvidence target_exclusive;
@@ -53,8 +54,8 @@ typedef struct {
 } PreparedFacts;
 
 /*
- * Executor gate for the verified x86-64 UEFI/GPT/ext4, glibc, systemd,
- * whole-disk console VM reference path. This API performs no I/O and is
+ * Executor gate for the x86-64 UEFI/GPT/ext4, glibc, whole-disk path in the
+ * reference VMs, and on a physical machine that the administrator authorized. This API performs no I/O and is
  * separate from the wizard's draft schema.
  *
  * Pass exact UTF-8 prepared-plan bytes as shown to the operator, an approval

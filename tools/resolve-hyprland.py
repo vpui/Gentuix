@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-GENTOO = "06950562eaa70c506f4058308c71f2f24010aba4"
+GENTOO = "f5a036feff2b29f8008c3ebbeb6dd0789bc8e37d"
 HYPROVERLAY = "36437e0f1cca16bddf46b31d2487270ea30a3fff"
 HYPROVERLAY_EXPORT_SHA256 = "d93f7be2ffee2788fa84a341078b9cc27aa0afc1da8176da819c766f8dc2b245"
 PROFILE = Path("profiles/default/linux/amd64/23.0/desktop/systemd")

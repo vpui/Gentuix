@@ -61,7 +61,7 @@ expected=$(cat module-sha)
 printf 'LXQT_USER=%s DESKTOP=%s SESSION=%s ROOT=%s KERNEL=%s\n' "$(id -un)" "$desktop" "$session" "$uuid" "$(uname -r)"
 
 audio() {
-    local sink path patch
+    local sink
     sink=$(pactl get-default-sink)
     echo "LXQT_SINK=$sink"
     [[ $sink == alsa_output.* ]]
@@ -72,13 +72,6 @@ audio() {
     pw_pid=$(systemctl --user show -p MainPID --value pipewire.service)
     [[ $pw_pid =~ ^[1-9][0-9]*$ ]]
     echo "LXQT_PIPEWIRE_PID=$pw_pid"
-    patch=/etc/portage/patches/media-video/pipewire-1.6.9/x11-bell-idempotent.patch
-    for path in /etc/portage/patches /etc/portage/patches/media-video "${patch%/*}"; do
-        [[ ! -L $path && -d $path && $(stat -c '%u:%g:%a' "$path") == 0:0:755 ]]
-    done
-    [[ ! -L $patch && -f $patch && $(stat -c '%u:%g:%a' "$patch") == 0:0:644 ]]
-    printf '47716e4142d428106f3cef4f3b4641a51dd71b2bd9ca21dd5882c0566968c0f3  %s\n' "$patch" | sha256sum --strict -c
-    sudo -n runuser -u portage -- test -r "$patch"
     printf '%s  %s\n' "$expected" "$mod" | sha256sum --strict -c
     sha256sum "$mod"
     awk -v file="$mod" '$2 ~ /x/ && $6 == file && NF == 6 {present=1} END{exit !present}' "/proc/$pw_pid/maps"

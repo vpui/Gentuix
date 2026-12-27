@@ -3,8 +3,8 @@
 """Resolve every online profile in the pinned stage3, without installing a package.
 
 The default mode compares today's binhost with data/reviewed-packages.json. The --write
-mode resolves the profiles entirely from source and replaces that file. Run both in a
-root shell of a disposable machine.
+mode replaces that file with the versions selected both from source and with today's
+binhost. Run both in a root shell of a disposable machine.
 """
 
 import argparse
@@ -58,7 +58,7 @@ def unpack(work, sources, destination):
 def resolve(module, workspace, run_dir, case, bases, from_source):
     desktop, hardware, init = case
     work = module["Work"](run_dir)
-    key = repository_pin(desktop).revision, init
+    key = repository_pin().revision, init
     if key not in bases:
         sources = acquire(workspace, lambda stage: None, desktop,
                           stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
@@ -96,6 +96,10 @@ def resolve(module, workspace, run_dir, case, bases, from_source):
                     report=lambda stage: None)
     except Resolved:
         return plans[0]
+    except Refusal:
+        # The working directory is temporary. Keep Portage's explanation in the output.
+        print("\n".join(work.log.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]), flush=True)
+        raise
     finally:
         subprocess.run(("umount", work.root), check=True)
         # Only the Plasma tree lacks generated metadata. Keep what Portage computed for its next profile.
@@ -107,13 +111,19 @@ def resolve(module, workspace, run_dir, case, bases, from_source):
     raise Refusal("Portage did not return a plan.")
 
 
+def selections(output):
+    """Return exact versions. Binary rows end with a build number that is not part of the version."""
+    return {re.sub(r"-[0-9]+(?=:|$)", "", row[2], count=1) if row[1] == "binary" else row[2]
+            for row in ROW.finditer(output)}
+
+
 def reviewed(plans):
     """Store the shared packages once and list only the additions of each hardware profile."""
     result = {}
     for (desktop, hardware, _), output in plans.items():
-        record = result.setdefault(desktop, {"revision": repository_pin(desktop).revision,
+        record = result.setdefault(desktop, {"revision": repository_pin().revision,
                                              "packages": set(), "hardware": {}})
-        packages = {row[2] for row in ROW.finditer(output)}
+        packages = selections(output)
         if hardware is None:
             record["packages"] |= packages
         else:
@@ -129,7 +139,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path, help="private directory for sources and temporary systems")
     parser.add_argument("--write", action="store_true", help="replace data/reviewed-packages.json")
+    parser.add_argument("--desktop", choices=("none", *ONLINE_DESKTOPS), help="check a single desktop")
     args = parser.parse_args()
+    if args.write and args.desktop:
+        parser.error("--write needs every desktop")
     os.umask(0o077)
     module = run_path(str(Path(__file__).with_name("prepare-reference.py")))
     if os.geteuid() != 0:
@@ -141,11 +154,17 @@ def main():
     try:
         for case in cases():
             desktop, hardware, init = case
+            if args.desktop not in (None, desktop):
+                continue
             name = f"{desktop}, {hardware or 'virtual machine'}, {init}"
             try:
-                output = plans[case] = resolve(module, workspace, run_dir, case, bases, args.write)
+                output = resolve(module, workspace, run_dir, case, bases, False)
+                plans[case] = output
                 methods = [row[1] for row in ROW.finditer(output)]
-                if not args.write:
+                if args.write:
+                    # An alternative dependency can differ between the two plans. Review both.
+                    plans[case] += resolve(module, workspace, run_dir, case, bases, True)
+                else:
                     module["resolution_transactions"](output, desktop, hardware)
                 print(f"OK {name}: {methods.count('binary')} binary, {methods.count('ebuild')} source", flush=True)
             except Refusal as error:

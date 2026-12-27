@@ -12,12 +12,12 @@ from reference_storage import Refusal, read
 INTEL, AMD, NVIDIA = "0x8086", "0x1002", "0x10de"
 VENDORS = {INTEL: "Intel", AMD: "AMD", NVIDIA: "NVIDIA", "0x15ad": "VMware SVGA"}
 GRAPHICS_CHOICES = ("auto", "nvidia")
-# PCI IDs from supported-gpus.json in NVIDIA 595.112.07. That file assigns older cards to the 580 branch.
+# PCI IDs from supported-gpus.json in NVIDIA 595.112.13. That file assigns older cards to the 580 branch.
 NVIDIA_DEVICES = json.loads((Path(__file__).resolve().parents[1] / "data/nvidia-devices.json").read_text(encoding="ascii"))
 NVIDIA_OLDEST = 0x1340
 
 FIRMWARE = "=sys-kernel/linux-firmware-20261019"
-MICROCODE = "=sys-firmware/intel-microcode-20260925_p20260925"
+MICROCODE = "=sys-firmware/intel-microcode-20261110_p20261111"
 SOUND_FIRMWARE = "=sys-firmware/sof-firmware-2026.09.2"
 # The desktop stage3 builds Mesa with these drivers. Keeping its VIDEO_CARDS avoids a rebuild.
 OPEN_VIDEO_CARDS = "amdgpu fbdev intel nouveau radeon radeonsi vesa"
@@ -54,8 +54,8 @@ def nvidia_profile(version):
 
 HARDWARE_PROFILES = {
     "open": OPEN,
-    "nvidia-580": nvidia_profile("580.196.07"),
-    "nvidia-595": nvidia_profile("595.112.07-r2"),
+    "nvidia-580": nvidia_profile("580.196.11"),
+    "nvidia-595": nvidia_profile("595.112.13"),
 }
 
 

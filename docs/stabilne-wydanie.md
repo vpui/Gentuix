@@ -53,7 +53,12 @@ Od `dev.34` plik `data/reviewed-packages.json` zawiera wszystkie wersje, które 
 
 `tools/survey-packages.py KATALOG` rozwiązuje wszystkie profile w prawdziwym stage3 i porównuje je z bieżącym serwerem, bez instalowania pakietów. Opcja `--write` tworzy listę od nowa po zmianie przypięć. Kontrola działa co tydzień w GitHub Actions.
 
-Wraz z wiekiem przypięć rośnie liczba kompilacji. Cinnamon i GNOME mogą wymagać budowy WebKitGTK, co trwa wiele godzin. Regularne odświeżanie przypięć pozostaje warunkiem wydania 1.0.
+Wraz z wiekiem przypięć rośnie liczba kompilacji. Miesięczne drzewo wymagało dla Plazmy 106 kompilacji, a odświeżone w `dev.36` tylko 12. Regularne odświeżanie przypięć pozostaje warunkiem wydania 1.0. Procedura:
+
+1. Zmień stage3, drzewo i jądro w `tools/reference_sources.py` oraz `KERNEL_VERSION`, `MATERIAL_TREE` i `revision` w `data/profiles/`.
+2. Uruchom `tools/survey-packages.py KATALOG --write` i przejrzyj różnice wersji.
+3. Dostosuj wersje wymagane przez bramkę w `src/prepared.c`. Test `reviewed-packages-test.py` porównuje je z listą.
+4. Powtórz pełne przygotowanie i rozruch.
 
 ## Kolejność prac
 

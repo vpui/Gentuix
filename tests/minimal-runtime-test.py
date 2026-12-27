@@ -35,7 +35,7 @@ class MinimalRuntimeTests(unittest.TestCase):
             keyring = Path("data/bootstrap/gentoo-weekly.gpg")
             patch_file = Path("data/patches/pipewire/x11-bell-idempotent.patch")
             patch_license = patch_file.with_name("COPYING")
-            for path in (keyring, patch_file, patch_license):
+            for path in assemble.WORKER_DATA + assemble.PREPARATION_DATA:
                 (package / path.parent).mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(repository / path, package / path)
             (tools / "prepared-gate").touch()
@@ -46,6 +46,12 @@ class MinimalRuntimeTests(unittest.TestCase):
             self.assertEqual((staged.parent / keyring).read_bytes(), (repository / keyring).read_bytes())
             self.assertEqual((staged.parent / patch_file).read_bytes(), (repository / patch_file).read_bytes())
             self.assertEqual((staged.parent / patch_license).read_bytes(), (repository / patch_license).read_bytes())
+            for branch in (None, "nvidia-595"):
+                review = [sys.executable, "-EsB", "-c",
+                          "import runpy; assert runpy.run_path('prepare-reference.py')"
+                          f"['reviewed_packages']('xfce', {branch!r})"]
+                result = subprocess.run(review, cwd=staged, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
             check = [sys.executable, "-EsB", "-c",
                      "import runpy; runpy.run_path('install-reference.py')['check_desktop_adapter']('hyprland')"]
             result = subprocess.run(check, cwd=staged, capture_output=True, text=True)

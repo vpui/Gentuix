@@ -45,6 +45,16 @@ Lokalny kod `0.3.2-dev.19` wiąże konsolowy OpenRC z własnym manifestem, przyp
 
 Kreator pokazuje wszystkie kontrolery grafiki PCI, identyfikatory producenta i urządzenia oraz bieżący sterownik. Test modelu obejmuje układ z dwoma GPU, urządzenie bez sterownika i pominięcie kontrolera sieciowego. Od `dev.33` wykonawca dobiera otwarte sterowniki albo gałąź NVIDIA 580 lub 595. Działanie na fizycznych GPU pozostaje do sprawdzenia. [Sterowniki i sprzęt](sprzet.md)
 
+### Wycofane pakiety binarne
+
+Serwer binarny Gentoo przechowuje tylko nowsze kompilacje, a instalator używa przypiętego drzewa Portage. 27 grudnia 2026 z serwera zniknęły `nghttp2` 1.70.0 i `parted` 3.7. Każdy pulpit z automatycznym przygotowaniem zatrzymywał się wtedy przed zapisem na dysku, również w wydaniu publicznym `dev.28`.
+
+Od `dev.34` plik `data/reviewed-packages.json` zawiera wszystkie wersje, które wybiera przypięte drzewo, gdy żaden pakiet binarny nie jest dostępny. Portage kompiluje wersję z tej listy, jeśli podpisany pakiet zniknął. Inna wersja, podslot lub repozytorium nadal zatrzymuje przygotowanie. Źródła sprawdza Manifest z przypiętego drzewa.
+
+`tools/survey-packages.py KATALOG` rozwiązuje wszystkie profile w prawdziwym stage3 i porównuje je z bieżącym serwerem, bez instalowania pakietów. Opcja `--write` tworzy listę od nowa po zmianie przypięć. Kontrola działa co tydzień w GitHub Actions.
+
+Wraz z wiekiem przypięć rośnie liczba kompilacji. Cinnamon i GNOME mogą wymagać budowy WebKitGTK, co trwa wiele godzin. Regularne odświeżanie przypięć pozostaje warunkiem wydania 1.0.
+
 ## Kolejność prac
 
 1. Dostarczyć wspólną akwizycję, izolowane przygotowanie, kontrolę zasobów i jednoznaczne błędy przed zapisem. Najpierw zakwalifikować wariant konsolowy, następnie zintegrować przygotowanie Hyprlanda. Zastąpić wymóg ręcznego dołączania roboczego VDI sposobem wyboru zaufanej przestrzeni roboczej o znanych parametrach.

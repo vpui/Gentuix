@@ -39,11 +39,7 @@ DRACUT_ATOM = "=sys-kernel/dracut-112"
 INSTALLKERNEL_ATOM = "=sys-kernel/installkernel-68-r1"
 BOOT_PACKAGES = (GRUB_ATOM, DRACUT_ATOM, INSTALLKERNEL_ATOM, KERNEL_ATOM)
 REFERENCE_PACKAGES = (*BOOT_PACKAGES, "=app-admin/sudo-1.9.17_p2-r1")
-REVIEWED_EBUILDS = {
-    f"{KERNEL_ATOM[1:]}:{KERNEL_VERSION}::gentoo",
-    f"virtual/dist-kernel-{KERNEL_VERSION}:0/{KERNEL_VERSION}::gentoo",
-    "sec-keys/openpgp-keys-kernel-20250702::gentoo",
-}
+REVIEWED_PACKAGES = Path(__file__).resolve().parents[1] / "data/reviewed-packages.json"
 BINHOST = "https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64"
 PROFILE = CONSOLE_PROFILE
 WORKSPACE_MIN = 20 * 1024**3
@@ -211,6 +207,11 @@ def seed_lxqt_openbox(root):
         stream.write(config)
 
 
+def compiler_jobs(processors, memory):
+    """Give each compiler process 2 GiB of RAM."""
+    return max(1, min(processors, memory // (2 * 1024**3)))
+
+
 def configure_hardware(etc, profile):
     usefile(etc / "package.use/gentuix-hardware", profile.use)
     usefile(etc / "package.license/gentuix-hardware",
@@ -232,9 +233,12 @@ def configure_portage(work, desktop="none", *, init="systemd", hardware=None):
     usefile(etc / "binrepos.conf/gentoo.conf",
             f"[gentoo]\npriority = 1\nsync-uri = {BINHOST}\n"
             "location = /var/cache/binpkgs\nverify-signature = true\n")
+    jobs = compiler_jobs(len(os.sched_getaffinity(0)), os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
     with (etc / "make.conf").open("a", encoding="ascii") as conf:
         conf.write('\nACCEPT_LICENSE="-* @FREE"\nACCEPT_KEYWORDS="-* amd64"\n'
-                   'GRUB_PLATFORMS="efi-64 pc"\nMAKEOPTS="-j1"\nPKGDIR="/var/cache/binpkgs"\n'
+                   'GRUB_PLATFORMS="efi-64 pc"\n'
+                   f'MAKEOPTS="-j{jobs}"\n'
+                   'PKGDIR="/var/cache/binpkgs"\n'
                    'FEATURES="binpkg-request-signature"\n')
         if hardware:
             conf.write(f'VIDEO_CARDS="{HARDWARE_PROFILES[hardware].video_cards}"\n')
@@ -287,10 +291,16 @@ def installed_packages(root):
     return results
 
 
+def reviewed_packages(desktop, hardware=None):
+    """Return the versions selected by the pinned tree when no binary package exists."""
+    record = json.loads(REVIEWED_PACKAGES.read_text(encoding="ascii"))[desktop]
+    require(record["revision"] == repository_pin(desktop).revision,
+            "The reviewed package list belongs to another Gentoo tree.")
+    return {*record["packages"], *(record["hardware"].get(hardware, ()) if hardware else ())}
+
+
 def resolution_transactions(output, desktop="none", hardware=None):
-    reference = ONLINE_DESKTOPS.get(desktop)
-    source_atoms = (reference.source_atoms if reference else set()) | (
-        HARDWARE_PROFILES[hardware].source_atoms if hardware else set())
+    reviewed = reviewed_packages(desktop, hardware)
     records = []
     seen = set()
     unreviewed = set()
@@ -306,8 +316,7 @@ def resolution_transactions(output, desktop="none", hardware=None):
             key = selection, target[1].rstrip("/") if target else ""
             require(key not in seen, f"Duplicate Portage transaction: {selection}")
             seen.add(key)
-            allowed_source = cpv.split(":", 1)[0] in source_atoms
-            if method == "ebuild" and selection not in REVIEWED_EBUILDS and not allowed_source:
+            if method == "ebuild" and cpv not in reviewed:
                 unreviewed.add(selection)
             # Portage omits the remote marker and changes the download size
             # after --fetchonly. Keep the slot, build ID, USE and USE_EXPAND.

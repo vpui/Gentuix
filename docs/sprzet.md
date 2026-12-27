@@ -103,3 +103,11 @@ Przygotowanie działało w kontenerze. Pominięto tam kontrolę maszyny wirtualn
 
 - Profil `open`, używany dla układów Intel, zainstalowano na emulowanym laptopie z UEFI i NVMe. System uruchomił się z samego dysku do LightDM, a logowanie otworzyło sesję Xfce. `systemctl is-system-running` zwróciło `running`. Jądro załadowało moduły `i915`, `xe`, `iwlwifi`, `btintel` i `snd_sof_pci_intel_mtl`. Emulowany komputer nie ma tych urządzeń, więc próba nie potwierdza obrazu, Wi-Fi ani dźwięku na sprzęcie Intel.
 - Profil `nvidia-580` ukończył przygotowanie. Moduły 580.196.07 skompilowały się dla jądra `6.18.65-gentoo-dist-bin`. Tego systemu nie instalowano.
+
+### Wersje Gentoo z grudnia 2026
+
+27 grudnia 2026 kod `dev.36` sprawdzono ze stage3 `20261220T170102Z` i drzewem `f5a036f`.
+
+- Wszystkie 31 kombinacji pulpitu, init i sterowników mają plan pakietów na bieżącym serwerze Gentoo. Dla 14 wariantów GNOME, MATE, Cinnamon, LXQt, i3, Xfce i konsoli pobrano pakiety i potwierdzono identyczny plan offline.
+- Xfce z profilem `open` zainstalowano na emulowanym laptopie z NVMe. System z jądrem 6.18.68 uruchomił się z samego dysku, sesja Xfce i PipeWire 1.6.12 działały, a lista usług z błędem była pusta.
+- Plasma z profilem `open` przeszła pełne przygotowanie, kontrolę archiwum, bramkę C, instalację i rozruch. Logowanie przez SDDM otworzyło polską sesję Wayland z oknem powitalnym i Konsolą. **Tapeta i panel nie pojawiły się przez kilkanaście minut.** `plasmashell` działał, a KWin wielokrotnie zgłaszał przeciążenie. Emulowany komputer nie ma karty graficznej z obsługą OpenGL i emuluje procesor. Przyczyna nie jest ustalona. Plasma w tych wersjach wymaga próby w VirtualBox lub na fizycznym komputerze przed wydaniem.

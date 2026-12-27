@@ -32,8 +32,10 @@ WORKER_TOOLS = (
     "reference_profiles.py", "reference_hardware.py",
     "hyprland_session.py", "hyprland-share-picker.py", "render-hyprland.py",
 )
+WORKER_DATA = (Path("data/nvidia-devices.json"),)
 PREPARATION_DATA = (
     Path("data/bootstrap/gentoo-weekly.gpg"),
+    Path("data/reviewed-packages.json"),
     Path("data/patches/pipewire/x11-bell-idempotent.patch"),
     Path("data/patches/pipewire/COPYING"),
 )
@@ -271,9 +273,9 @@ def stage_reference(root, package, target, workspace_uuid, prepare_console=False
         shutil.copyfile(package / "tools" / name, tools / name)
     if prepare_console:
         shutil.copyfile(package / "tools/prepare-reference.py", tools / "prepare-reference.py")
-        for path in PREPARATION_DATA:
-            (destination / path.parent).mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(package / path, destination / path)
+    for path in WORKER_DATA + (PREPARATION_DATA if prepare_console else ()):
+        (destination / path.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(package / path, destination / path)
     shutil.copyfile(package / "VERSION", destination / "VERSION")
     shutil.copyfile(package / "tools/prepared-gate", tools / "prepared-gate.bin")
     gate = tools / "prepared-gate"

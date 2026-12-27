@@ -1,6 +1,6 @@
 # Sterowniki i instalacja na prawdziwym komputerze
 
-**Status: eksperymentalne.** Kod, testy i rozwiązanie zależności są sprawdzone. Nie wykonano jeszcze instalacji na fizycznym komputerze ani uruchomienia pulpitu na układzie Intel, AMD lub NVIDIA. Wyniki takich prób trafią do [macierzy kwalifikacji](kwalifikacja-0.3.md).
+**Status: eksperymentalne.** Kod, testy, rozwiązanie zależności i instalacja na emulowanym komputerze UEFI z dyskiem NVMe są sprawdzone. Nie wykonano jeszcze instalacji na fizycznym komputerze ani uruchomienia pulpitu na układzie Intel, AMD lub NVIDIA. Wyniki takich prób trafią do [macierzy kwalifikacji](kwalifikacja-0.3.md).
 
 ## Dobór sterowników
 
@@ -57,3 +57,12 @@ Wykonawca chroni cały nośnik USB, z którego działa system live, oraz wszystk
 ## Zakres sprawdzenia
 
 Portage 3.0.77 rozwiązało zależności dla ośmiu profili z wyborem `open` i siedmiu pulpitów z obiema gałęziami NVIDIA na przypiętych drzewach Gentoo `0695056` i, dla Plasmy, `78e149f`. Lista zainstalowanych pakietów odtwarzała stage3 desktop z 22 listopada 2026. Test nie korzystał z serwera pakietów binarnych. Wszystkie dodatkowe pakiety są na liście dopuszczonych wersji, a niezależna bramka w C przyjęła plany zbudowane z tych list. Próba nie obejmuje kompilacji sterownika NVIDIA.
+
+27 grudnia 2026 wykonawca `dev.33` przeszedł próbę na emulowanym komputerze w QEMU. DMI wskazywało laptop, a nie maszynę referencyjną. Użyto UEFI z obecnym i wyłączonym Secure Boot, systemu live z partycji ISO na nośniku USB, dysku docelowego NVMe 16 GiB i osobnego roboczego ext4.
+
+- Bez `--physical-machine` wykonawca odmówił pracy. Z tą opcją rozpoznał komputer i objął ochroną cały nośnik USB oraz dysk roboczy. Próby wskazania ich jako celu zakończyły się odmową, również dla nośnika USB zgłoszonego jako dysk stały z możliwością zapisu.
+- Dysk NVMe otrzymał identyfikator `nvme.1b36-…`. Starszy kod porównania z kreatorem wymagał nazwy `wwn-` i odrzucał takie dyski.
+- Prawdziwa bramka C przyjęła plan z listą pakietów konsoli i sterowników `open`. Wykonawca ukończył partycjonowanie, formatowanie, rozpakowanie, konfigurację i instalację GRUB.
+- Po odłączeniu USB i dysku roboczego komputer uruchomił się z samego NVMe przez `EFI/BOOT/BOOTX64.EFI`. Partycje, konto, nazwa komputera, język i strefa odpowiadały planowi.
+
+System docelowy w tej próbie pochodził z Ubuntu i używał konfiguracji dracut generowanej dla profilu sprzętowego. Potwierdza to ścieżkę wykonawcy na UEFI, USB i NVMe. Nie potwierdza działania pakietów Gentoo ani sterowników graficznych.

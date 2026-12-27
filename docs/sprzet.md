@@ -12,7 +12,24 @@ Kreator ma na ekranie **Sprzęt** ustawienie **Sterowniki grafiki**.
 | NVIDIA, własnościowy (`nvidia-595`) | Turing i nowsze, od GTX 16 i RTX 20 | Jak wyżej oraz `nvidia-drivers-595.112.07-r2` |
 | NVIDIA, własnościowy (`nvidia-580`) | Maxwell, Pascal i Volta, m.in. GTX 750, 900 i 10 | Jak wyżej oraz `nvidia-drivers-580.196.07` |
 
-Wykonawca sam wybiera gałąź 580 lub 595 na podstawie identyfikatora PCI. Odmawia przy starszych kartach i przy kilku kartach wymagających różnych gałęzi. Układ hybrydowy Intel lub AMD z NVIDIA jest dozwolony. Granice generacji pochodzą z nazw układów w [pci.ids](https://pci-ids.ucw.cz/).
+Wykonawca sam wybiera gałąź 580 lub 595 na podstawie identyfikatora PCI. Korzysta z listy producenta dołączonej do sterownika 595.112.07: 162 identyfikatory należą do gałęzi 580, a 293 do 595. Lista jest w `data/nvidia-devices.json`. Układ hybrydowy Intel lub AMD z NVIDIA jest dozwolony. Wykonawca odmawia w trzech przypadkach:
+
+- karta jest starsza niż Maxwell,
+- karty nie ma na liście, na przykład jest nowsza niż sterownik. Pakiet NVIDIA blokuje nouveau, więc taki komputer zostałby bez obrazu,
+- kilka kart wymaga różnych gałęzi.
+
+W każdym z nich pozostaje wybór automatyczny z otwartym nouveau.
+
+### Zakres układów Intel
+
+| Element | Stan w przygotowanym systemie |
+| --- | --- |
+| Grafika od 4. generacji (2006) | Mesa zawiera `crocus` i `iris`, a jądro moduły `i915` i `xe`. Obecne są wszystkie pliki firmware wymieniane przez oba moduły. |
+| Vulkan | Sterowniki `intel` i `intel_hasvk`. |
+| Grafika 3. generacji i starsza, m.in. GMA 900 i 950 | Obraz działa bez przyspieszenia 3D. Mesa z Gentoo nie zawiera tu sterownika `i915`. |
+| Wi-Fi i Bluetooth | Firmware jest dostępny poza częścią wczesnych wersji układów `bz`, `gl`, `ma`, `sc` i `dr`, których nie ma w `linux-firmware`. |
+
+Tabela opisuje zawartość systemu. Nie zastępuje próby na konkretnym komputerze.
 
 Stage3 desktop zawiera już Mesę zbudowaną dla `amdgpu`, `intel`, `nouveau`, `radeon` i `radeonsi`. Profil sprzętowy zachowuje te ustawienia, więc Mesa nie wymaga kompilacji. W maszynach VirtualBox i QEMU wybór automatyczny pozostaje bez zmian i używa dotychczasowej konfiguracji referencyjnej.
 

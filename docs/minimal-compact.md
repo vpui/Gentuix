@@ -10,7 +10,7 @@ Przygotuj bezdyskową VM amd64 z UEFI, VMSVGA bez 3D, tabletem USB, 3072 MiB RAM
 
 Na lokalnej konsoli administratora użyj zweryfikowanego [bootstrapu wydania](bootstrap.md). Publiczna ścieżka wymaga dostępu do GitHuba i do przynajmniej jednego lustra Gentoo z przypiętym obrazem. Pozostaw w napędzie tylko oficjalne Minimal. Bootstrap pokazuje rozmiar danych Gentoo przed pobraniem i odmawia uruchomienia przy niezgodnym obrazie lub uszkodzonym zakresie.
 
-Lustra Gentoo usuwają starsze obrazy po około sześciu tygodniach. Od `0.3.2-dev.32` można wtedy podłączyć oryginalne ISO LiveGUI wskazane w recepturze do drugiego napędu optycznego VM. Oficjalne Minimal pozostaje w pierwszym. Program rozpoznaje obraz po dokładnym rozmiarze i sprawdza SHA-256 każdego odczytanego zakresu. Fragmentów nie pobiera wtedy z sieci. Ten wariant ma testy kodu i czeka na próbę w VM.
+Lustra Gentoo usuwają starsze obrazy po około sześciu tygodniach. Od `0.3.2-dev.32` można wtedy podłączyć oryginalne ISO LiveGUI wskazane w recepturze do drugiego napędu optycznego VM. Oficjalne Minimal pozostaje w pierwszym. Program rozpoznaje obraz po dokładnym rozmiarze i sprawdza SHA-256 każdego odczytanego zakresu. Fragmentów nie pobiera wtedy z sieci. 27 grudnia 2026 sprawdzono go w QEMU z identyfikacją VirtualBox i bez sieci: oficjalne Minimal `20261220` odczytało składniki z LiveGUI w drugim napędzie, złożyło środowisko i przeszło na jądro `7.3.10-gentoo-dist`. System wystartował, a Xorg nie, ponieważ `vmwgfx` nie obsługuje karty VMware emulowanej przez QEMU. Otwarcie kreatora na tym obrazie wymaga próby w VirtualBox.
 
 Można też pobrać i zweryfikować paczkę wcześniej. Z jej katalogu uruchom:
 

@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
+import reference_storage
 import reference_wizard
 from reference_storage import Refusal, check_ext4_workspace_state
 
@@ -161,6 +162,274 @@ class ReferenceWorkerTests(unittest.TestCase):
             members = subprocess.check_output(["tar", "--list", "--file", archive], text=True).splitlines()
             self.assertIn("./etc/portage/make.conf", members)
             self.assertFalse(any(name.startswith("./etc/portage/gnupg") for name in members))
+
+    def inspect_disk(self, replies):
+        """Run identity() against a sysfs fixture whose udev answers arrive in the given order."""
+        clock = [0.0]
+        queries = []
+
+        def udev(*args, **kwargs):
+            queries.append(args)
+            extra = replies[min(len(queries), len(replies)) - 1]
+            return SimpleNamespace(stdout=f"DEVTYPE=disk\nDEVNAME={disk}\n{extra}")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            disk = root / "sda"
+            disk.write_bytes(bytes(4096))
+            block = root / "block"
+            (block / "slaves").mkdir(parents=True)
+            for name, value in (("ro", "0"), ("removable", "0"), ("size", "8")):
+                (block / name).write_text(value)
+            with patch.multiple(
+                reference_storage, mounts=Mock(), protect_live=Mock(return_value=set()), workspace_mount=Mock(),
+                stable_device=Mock(return_value=disk), device_number=Mock(return_value="8:0"),
+                sys_block=Mock(return_value=block), check_in_use=Mock(), run=udev,
+            ), patch.object(reference_storage.stat, "S_ISBLK", return_value=True), \
+                 patch.object(reference_storage.time, "monotonic", side_effect=lambda: clock[0]), \
+                 patch.object(reference_storage.time, "sleep", side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)):
+                try:
+                    facts, fd = reference_storage.identity(Path("/dev/disk/by-id/ata-test"), root)
+                    os.close(fd)
+                    return facts, clock[0]
+                except Refusal as error:
+                    return error, clock[0]
+
+    def test_disk_identity_waits_for_a_late_udev_record(self):
+        facts, elapsed = self.inspect_disk(["", "", "ID_SERIAL=VBOX_HARDDISK_VB1\n"])
+        self.assertEqual(facts["stable_id"], "serial:VBOX_HARDDISK_VB1")
+        self.assertGreater(elapsed, 0)
+
+    def test_disk_identity_does_not_delay_a_complete_udev_record(self):
+        facts, elapsed = self.inspect_disk(["ID_WWN=0x5000c500\nID_SERIAL=disk1\n"])
+        self.assertEqual(facts["stable_id"], "wwn:0x5000c500")
+        self.assertEqual(elapsed, 0)
+
+    def test_disk_without_identity_is_refused_after_a_bounded_wait(self):
+        refusal, elapsed = self.inspect_disk([""])
+        self.assertIsInstance(refusal, Refusal)
+        self.assertIn("lacks a usable WWN or serial number", str(refusal))
+        self.assertGreaterEqual(elapsed, 5)
+        self.assertLessEqual(elapsed, 15)
+
+    def live_mount(self, root, source, *, partition=False):
+        """Create the sysfs view of one live medium and return its mount records."""
+        disk = root / "devices/pci/block" / source
+        live = disk / (source + "1") if partition else disk
+        for path, number in ((disk, "8:16"), (disk / (source + "1"), "8:17")):
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "dev").write_text(number)
+        (disk / (source + "1") / "partition").write_text("1")
+        (root / "loop/loop").mkdir(parents=True)
+        (root / "loop/loop/backing_file").write_text("/run/initramfs/live/image.squashfs")
+        number = (live / "dev").read_text()
+        mount = reference_storage.Mount
+        records = [mount("0:1", Path("/"), "overlay", "LiveOS_rootfs", "rw"),
+                   mount(number, Path("/run/initramfs/live"), "iso9660", f"/dev/{live.name}", "ro"),
+                   mount("7:0", Path("/run/rootfsbase"), "squashfs", "/dev/loop0", "ro")]
+        return records, number, live
+
+    def protect(self, records, number, live, root, *, physical):
+        class Blocks:
+            def __truediv__(self, value):
+                return {"7:0": root / "loop", number: live}.get(value, root / "absent")
+
+        real_stat = os.stat
+
+        def device_stat(path, **options):
+            return SimpleNamespace(st_mode=0) if str(path).startswith("/dev/sd") else real_stat(path, **options)
+
+        with patch.multiple(
+            reference_storage, SYS_BLOCK=Blocks(), sys_block=lambda _: live, device_number=lambda _: number,
+            run=lambda *a, **k: SimpleNamespace(stdout="gentoo-amd64-livegui\n"),
+            read=lambda path: "root=live:CDLABEL=gentoo-amd64-livegui quiet" if str(path) == "/proc/cmdline"
+            else Path(path).read_text().strip(), physical_machine=lambda: physical,
+        ), patch.object(reference_storage.os, "stat", side_effect=device_stat), \
+             patch.object(reference_storage.stat, "S_ISBLK", return_value=True):
+            return reference_storage.protect_live(records)
+
+    def test_usb_live_medium_protects_its_whole_disk_on_a_physical_machine(self):
+        for partition in (False, True):
+            with self.subTest(partition=partition), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                records, number, live = self.live_mount(root, "sdb", partition=partition)
+                protected = self.protect(records, number, live, root, physical=True)
+                self.assertLessEqual({"8:16", "8:17"}, protected)
+
+    def test_usb_live_medium_is_not_accepted_in_the_reference_vm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records, number, live = self.live_mount(root, "sdb")
+            with self.assertRaisesRegex(Refusal, "live origin"):
+                self.protect(records, number, live, root, physical=False)
+
+    def machine(self, product, vendor, *, authorized, secure_boot=b"\0"):
+        variable = SimpleNamespace(read_bytes=lambda: b"\6\0\0\0" + secure_boot)
+        answers = {"product_name": product, "sys_vendor": vendor}
+        with patch.object(reference_storage, "read", side_effect=lambda path: answers[Path(path).name]), \
+             patch.object(reference_storage, "PHYSICAL_AUTHORIZED", authorized), \
+             patch.object(Path, "is_dir", return_value=True), patch.object(Path, "glob", return_value=[variable]):
+            reference_storage.check_fixture()
+            return reference_storage.physical_machine()
+
+    def test_physical_machine_needs_explicit_authorization(self):
+        self.assertFalse(self.machine("VirtualBox", "innotek GmbH", authorized=False))
+        with self.assertRaisesRegex(Refusal, "--physical-machine"):
+            self.machine("ThinkPad X1", "LENOVO", authorized=False)
+        self.assertTrue(self.machine("ThinkPad X1", "LENOVO", authorized=True))
+        self.assertFalse(self.machine("VirtualBox", "innotek GmbH", authorized=True))
+        with self.assertRaisesRegex(Refusal, "Secure Boot"):
+            self.machine("ThinkPad X1", "LENOVO", authorized=True, secure_boot=b"\1")
+
+    def test_nvme_identifier_matches_the_alias_seen_by_the_wizard(self):
+        identifier = "eui.0025385b21404a5d"
+        disk = {"stable_id": "wwn:" + identifier, "device_number": "259:0", "size_bytes": 4096}
+        choice = {"device_number": "259:0", "size_bytes": 4096, "by_id": ["nvme-" + identifier]}
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "dev").write_text("259:0")
+            with patch.object(reference_wizard, "sys_block", return_value=Path(directory)):
+                reference_wizard.verify_selection(choice, disk)
+                for aliases in (["nvme-eui.0000000000000000"], ["ata-" + identifier], []):
+                    with self.subTest(aliases=aliases), self.assertRaisesRegex(Refusal, "differs"):
+                        reference_wizard.verify_selection({**choice, "by_id": aliases}, disk)
+
+    def test_hardware_materials_are_separate_from_the_reference_guest(self):
+        material = run_path(str(TOOLS / "prepare-reference.py"))["online_material"]
+        for desktop in ("none", "plasma", "gnome", "xfce", "lxqt", "mate", "cinnamon", "i3"):
+            names = {material(desktop, "systemd"), material(desktop, "systemd", "open")}
+            if desktop != "none":
+                names |= {material(desktop, "systemd", "nvidia-580"), material(desktop, "systemd", "nvidia-595")}
+            self.assertEqual(len(names), 2 if desktop == "none" else 4)
+            self.assertNotIn(None, names)
+        for desktop, init, hardware in (("none", "systemd", "nvidia-595"), ("none", "openrc", "open"),
+                                        ("hyprland", "systemd", "open"), ("xfce", "systemd", "unknown")):
+            with self.subTest(desktop=desktop, init=init, hardware=hardware):
+                self.assertIsNone(material(desktop, init, hardware))
+
+    def configured_portage(self, desktop, hardware):
+        preparer = run_path(str(TOOLS / "prepare-reference.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            etc = root / "etc/portage"
+            etc.mkdir(parents=True)
+            (etc / "make.conf").touch()
+            (etc / "make.profile").symlink_to("/old/profile")
+            reference = preparer["ONLINE_DESKTOPS"].get(desktop)
+            profile = reference.portage_profile if reference else preparer["PROFILE"]
+            (root / "var/db/repos/gentoo/profiles" / profile).mkdir(parents=True)
+            preparer["configure_portage"](SimpleNamespace(root=root), desktop, hardware=hardware)
+            files = {str(path.relative_to(root)): path.read_text() for path in (root / "etc").rglob("*")
+                     if path.is_file() and not path.is_symlink()}
+        return files
+
+    def test_hardware_preparation_selects_drivers_firmware_and_exact_licences(self):
+        files = self.configured_portage("xfce", "nvidia-595")
+        self.assertIn('VIDEO_CARDS="amdgpu fbdev intel nouveau radeon radeonsi vesa nvidia"', files["etc/portage/make.conf"])
+        self.assertIn('ACCEPT_LICENSE="-* @FREE"', files["etc/portage/make.conf"])
+        self.assertEqual(files["etc/portage/package.license/gentuix-hardware"],
+                         "=sys-kernel/linux-firmware-20261019 linux-fw-redistributable\n"
+                         "=sys-firmware/intel-microcode-20260925_p20260925 intel-ucode\n"
+                         "=x11-drivers/nvidia-drivers-595.112.07-r2 NVIDIA-2025\n")
+        self.assertIn("nvidia-drivers-595.112.07-r2 X dist-kernel modules", files["etc/portage/package.use/gentuix-hardware"])
+        dracut = files["etc/dracut.conf.d/90-gentoo-installer-reference.conf"]
+        self.assertIn('early_microcode="yes"', dracut)
+        self.assertNotIn("fw_dir", dracut)
+        self.assertIn("omit_drivers", dracut)
+
+    def test_reference_guest_preparation_is_unchanged(self):
+        files = self.configured_portage("xfce", None)
+        self.assertIn('VIDEO_CARDS="vmware"', files["etc/portage/make.conf"])
+        self.assertNotIn("etc/portage/package.license/gentuix-hardware", files)
+        self.assertIn('fw_dir="/var/empty"', files["etc/dracut.conf.d/90-gentoo-installer-reference.conf"])
+
+    def test_driver_sources_are_allowed_only_for_their_hardware_profile(self):
+        module = run_path(str(TOOLS / "prepare-reference.py"))
+        read = module["resolution_transactions"]
+        row = "[ebuild  N     ] x11-drivers/nvidia-drivers-595.112.07-r2:0/595::gentoo USE=\"dist-kernel\" 42 KiB\n"
+        self.assertEqual(len(read(row, "xfce", "nvidia-595")), 1)
+        for hardware, line in ((None, row), ("open", row), ("nvidia-580", row),
+                               ("nvidia-595", row.replace("-r2:", "-r3:"))):
+            with self.subTest(hardware=hardware), self.assertRaises(module["PreparationError"]):
+                read(line, "xfce", hardware)
+
+    def test_hardware_plan_is_bound_to_the_prepared_drivers(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        read = worker["desktop_configuration"]
+        desktop = {"desktop_profile": "xfce", "desktop_variant": "lightdm-x11", "hardware_profile": "nvidia-595"}
+        self.assertEqual(read(desktop), desktop)
+        self.assertEqual(read({"desktop_profile": "none", "hardware_profile": "open"}),
+                         {"desktop_profile": "none", "hardware_profile": "open"})
+        for change in ({"desktop_variant": "lightdm-x11-vmsvga"}, {"hardware_profile": "nvidia-390"},
+                       {"desktop_profile": "hyprland", "desktop_variant": "sddm-uwsm"}):
+            with self.subTest(change=change), self.assertRaises(worker["Refusal"]):
+                read({**desktop, **change})
+        with self.assertRaises(worker["Refusal"]):
+            read({"desktop_profile": "none", "hardware_profile": "nvidia-595"})
+
+    def test_hardware_plan_records_every_accepted_licence(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        material = {"desktop_profile": "xfce", "desktop_variant": "lightdm-x11", "hardware_profile": "nvidia-580",
+                    "kernel_package": "gentoo-kernel-bin", "package_mode": "prefer_binary", "stage3": {}, "boot": {},
+                    "dependency_resolution": {}, "system_tree": {"installed_bytes": 1}}
+        args = SimpleNamespace(hostname="gentoo", account="tester", system_language="pl_PL.UTF-8", timezone="UTC")
+        configuration = worker["make_plan"](args, material, {})["configuration"]
+        self.assertEqual(configuration["licenses"], "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025")
+        self.assertEqual(configuration["hardware_profile"], "nvidia-580")
+        self.assertEqual(configuration["desktop_variant"], "lightdm-x11")
+
+    def test_hardware_desktop_uses_the_real_gpu(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        configure = worker["configure_lightdm_session"]
+        rendering = "etc/environment.d/80-gentuix-vmsvga.conf"
+        for hardware, session in ((None, "cinnamon2d"), ("open", "cinnamon")):
+            run = Mock()
+            with self.subTest(hardware=hardware), tempfile.TemporaryDirectory() as directory, \
+                 patch.dict(configure.__globals__, run=run):
+                root = Path(directory)
+                configure(root, "cinnamon", "pl", hardware)
+                enabled = {name for call in run.call_args_list if "enable" in call.args for name in call.args}
+                self.assertIn("NetworkManager.service", enabled)
+                self.assertEqual("bluetooth.service" in enabled, hardware is not None)
+                self.assertEqual((root / rendering).exists(), hardware is None)
+                self.assertIn(f"user-session={session}\n", (root / "etc/lightdm/lightdm.conf.d/80-gentuix.conf").read_text())
+
+    def test_hardware_archive_needs_bluetooth_and_driver_files_before_approval(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        check = worker["checked_boot"]
+        boot = {"version": "6.18-test", "kernel": "boot/vmlinuz-test", "initramfs": "boot/initramfs-test",
+                "loader": "grub-efi", "kernel_sha256": "k", "initramfs_sha256": "i"}
+        files = {"etc/os-release", "usr/bin/sudo", "usr/bin/env-update", "usr/bin/grub-install",
+                 "usr/lib/systemd/systemd", boot["kernel"], boot["initramfs"], "usr/lib/systemd/system/NetworkManager.service",
+                 "usr/lib/systemd/system/systemd-resolved.service", "usr/lib/systemd/system/lightdm.service",
+                 "usr/lib/systemd/system/bluetooth.service", "usr/lib/firmware", "usr/bin/nvidia-smi",
+                 "usr/lib/modules/6.18-test/video/nvidia.ko", "usr/lib/modules/6.18-test/video/nvidia-drm.ko",
+                 *worker["ONLINE_DESKTOPS"]["xfce"].session_files}
+        sums = {boot["kernel"]: "k", boot["initramfs"]: "i"}
+
+        def verify(entries):
+            with patch.dict(check.__globals__, inspect_system_tree=lambda *_: (entries, sums)):
+                check(None, boot, {"packages": []}, "xfce", hardware="nvidia-595")
+
+        verify(files)
+        for missing in ("usr/lib/systemd/system/bluetooth.service", "usr/lib/modules/6.18-test/video/nvidia.ko",
+                        "usr/bin/nvidia-smi"):
+            with self.subTest(missing=missing), self.assertRaisesRegex(worker["Refusal"], "lacks"):
+                verify(files - {missing})
+
+    def test_hardware_boot_entry_keeps_the_console_on_the_screen(self):
+        install_grub = run_path(str(TOOLS / "install-reference.py"))["install_grub"]
+        boot = {"kernel": "boot/vmlinuz-test", "initramfs": "boot/initramfs-test.img"}
+        for hardware, serial in ((None, True), ("open", False)):
+            with self.subTest(hardware=hardware), tempfile.TemporaryDirectory() as directory, \
+                 patch.dict(install_grub.__globals__, run=Mock()):
+                root = Path(directory)
+                (root / "boot/grub").mkdir(parents=True)
+                (root / "efi/EFI/BOOT").mkdir(parents=True)
+                (root / "efi/EFI/BOOT/BOOTX64.EFI").write_bytes(b"loader")
+                install_grub(root, boot, "test-uuid", hardware)
+                config = (root / "boot/grub/grub.cfg").read_text()
+                self.assertIn("root=UUID=test-uuid ro", config)
+                self.assertEqual("console=ttyS0" in config, serial)
 
     def test_target_receives_unique_machine_identity(self):
         configure = run_path(str(TOOLS / "install-reference.py"))["configure"]
@@ -459,77 +728,38 @@ class ReferenceWorkerTests(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE((root / relative).stat().st_mode), 0o755)
                 self.assertNotEqual(preparer["online_material"](desktop, "systemd"), f"prepared-{desktop}-dc117ab7.json")
 
-    def test_lxqt_source_fallbacks_are_version_and_profile_specific(self):
+    def test_withdrawn_binaries_are_built_from_the_reviewed_versions(self):
+        """The binhost drops old builds every week. The pinned tree still defines each version."""
         module = run_path(str(TOOLS / "prepare-reference.py"))
         read = module["resolution_transactions"]
-        # Exact selections from the pinned amd64 LXQt plan, including subslots.
-        for package in (
-            "dev-libs/libqtxdg-4.4.0", "kde-frameworks/breeze-icons-6.31.0:6/6.31",
-            "kde-frameworks/kconfig-6.31.0:6/6.31", "kde-frameworks/kidletime-6.31.0:6/6.31",
-            "kde-frameworks/solid-6.31.0:6/6.31", "kde-plasma/layer-shell-qt-6.7.6:6",
-            "kde-plasma/libkscreen-6.7.6:6/8", "lxqt-base/lxqt-qtplugin-2.4.0",
-            "net-libs/nghttp2-1.70.0:0/1.14", "x11-libs/libfm-qt-2.4.0:0/17",
-            "x11-misc/screengrab-3.2.0-r2", "x11-terms/qterminal-2.4.0",
+        for desktop, package, other in (
+            ("xfce", "sys-block/parted-3.7", "sys-block/parted-3.8"),
+            ("i3", "net-libs/nghttp2-1.70.0:0/1.14", "net-libs/nghttp2-1.70.0:0/1.15"),
+            ("lxqt", "x11-libs/libfm-qt-2.4.0:0/17", "x11-libs/libfm-qt-2.4.0-r1:0/17"),
+            ("mate", "app-cdr/brasero-3.12.4:0/3.1", "app-cdr/brasero-3.12.5:0/3.1"),
+            ("cinnamon", "net-libs/webkit-gtk-2.54.3-r410:4.1/0", "net-libs/webkit-gtk-2.54.3-r411:4.1/0"),
+            ("gnome", "media-video/ffmpeg-8.1.3-r1:0/60.62.62", "media-video/ffmpeg-8.1.4:0/60.62.62"),
+            ("plasma", "kde-frameworks/ki18n-6.31.0:6/6.31", "kde-frameworks/ki18n-6.31.0-r1:6/6.31"),
+            ("none", "sys-boot/grub-2.14-r5:2/2.14-r5", "sys-boot/grub-2.14-r6:2/2.14-r6"),
         ):
-            atom = package + "::gentoo"
-            cpv = package.split(":", 1)[0]
-            other = cpv.removesuffix("-r2") + "-r3"
-            row = f'[ebuild  N     ] {atom} USE="-test" 0 KiB\n'
-            with self.subTest(atom=atom):
-                self.assertEqual(read(row, "lxqt"), [("ebuild", atom, 'USE="-test"')])
-                for candidate, profile in ((row, "xfce"), (row, "cinnamon"), (row, "none"),
-                                           (row.replace(cpv, other), "lxqt"),
-                                           (row.replace("::gentoo", "::overlay"), "lxqt")):
-                    with self.subTest(candidate=candidate, profile=profile), self.assertRaises(module["PreparationError"]):
-                        read(candidate, profile)
-        with self.assertRaisesRegex(module["PreparationError"], "outside the reviewed reference"):
-            read("[ebuild  N     ] kde-frameworks/ki18n-6.31.0:6/6.31::gentoo 0 KiB\n", "lxqt")
-
-    def test_mate_source_fallbacks_match_the_pinned_plan(self):
-        module = run_path(str(TOOLS / "prepare-reference.py"))
-        read = module["resolution_transactions"]
-        for cpv, slot, revision, flags in (
-            ("gui-libs/gtk-4.22.5-r1", "4", "gtk-4.22.5-r2", 'USE="X cups introspection vulkan wayland"'),
-            ("net-libs/nghttp2-1.70.0", "0/1.14", "nghttp2-1.70.0-r1", 'USE="systemd xml"'),
-            ("x11-wm/marco-1.28.1-r2", "0/2", "marco-1.28.1-r3", 'USE="startup-notification"'),
-        ):
-            atom = f"{cpv}:{slot}::gentoo"
-            row = f"[ebuild  N     ] {atom} {flags} 42 KiB\n"
-            with self.subTest(atom=atom):
-                self.assertEqual(read(row, "mate"), [("ebuild", atom, flags)])
+            row = f'[ebuild  N     ] {package}::gentoo USE="-test" 42 KiB\n'
+            with self.subTest(desktop=desktop, package=package):
+                self.assertEqual(read(row, desktop), [("ebuild", package + "::gentoo", 'USE="-test"')])
+                with self.assertRaisesRegex(module["PreparationError"], "outside the reviewed reference"):
+                    read(row.replace(package, other), desktop)
                 with self.assertRaisesRegex(module["PreparationError"], "Unexpected Portage origin"):
-                    read(row.replace("::gentoo", "::overlay"), "mate")
-                # LXQt already permits this nghttp2 version independently.
-                for candidate, profile in ((row, "xfce"), (row, "cinnamon"), (row, "none"),
-                                           (row.replace(cpv.split("/")[1], revision), "mate")):
-                    with self.subTest(candidate=candidate, profile=profile), self.assertRaisesRegex(
-                            module["PreparationError"], "outside the reviewed reference"):
-                        read(candidate, profile)
+                    read(row.replace("::gentoo", "::overlay"), desktop)
+        for desktop, package in (("none", "sys-block/parted-3.7"), ("xfce", "kde-plasma/kwin-6.7.6-r1:6"),
+                                 ("lxqt", "dev-python/fastjsonschema-2.22.2")):
+            with self.subTest(foreign=desktop), self.assertRaises(module["PreparationError"]):
+                read(f"[ebuild  N     ] {package}::gentoo 0 KiB\n", desktop)
 
-    def test_fastjsonschema_source_is_pinned_to_cinnamon(self):
-        module = run_path(str(TOOLS / "prepare-reference.py"))
-        read = module["resolution_transactions"]
-        atom = "dev-python/fastjsonschema-2.22.2::gentoo"
-        flags = 'USE="-test" PYTHON_TARGETS="python3_14 -python3_12 -python3_13"'
-        row = f"[ebuild  N     ] {atom} {flags} 377 KiB\n"
-        self.assertEqual(read(row, "cinnamon"), [("ebuild", atom, flags)])
-        for candidate, profile in ((row, "lxqt"), (row, "none"),
-                                   (row.replace("2.22.2", "2.22.3"), "cinnamon"),
-                                   (row.replace("2.22.2", "2.22.2-r1"), "cinnamon"),
-                                   (row.replace("::gentoo", "::overlay"), "cinnamon")):
-            with self.subTest(candidate=candidate, profile=profile), self.assertRaises(module["PreparationError"]):
-                read(candidate, profile)
-
-    def test_plasma_source_fallback_matches_the_pinned_kde_frameworks(self):
-        preparer = run_path(str(TOOLS / "prepare-reference.py"))
-        transactions = preparer["resolution_transactions"]
-        for package in ("ki18n", "breeze-icons"):
-            atom = f"kde-frameworks/{package}-6.31.0:6/6.31::gentoo"
-            row = f"[ebuild  N     ] {atom} USE=\"-test\" 0 KiB\n"
-            with self.subTest(package=package):
-                self.assertEqual(transactions(row, "plasma"), [("ebuild", atom, 'USE="-test"')])
-                with self.assertRaisesRegex(preparer["PreparationError"], "outside the reviewed reference"):
-                    transactions(row.replace("6.31.0:6", "6.31.0-r1:6"), "plasma")
+    def test_compiler_jobs_follow_processors_and_memory(self):
+        jobs = run_path(str(TOOLS / "prepare-reference.py"))["compiler_jobs"]
+        gib = 1024**3
+        for processors, memory, expected in ((1, 16, 1), (8, 2, 1), (8, 4, 2), (8, 16, 8), (4, 1.5, 1), (32, 32, 16)):
+            with self.subTest(processors=processors, memory=memory):
+                self.assertEqual(jobs(processors, int(memory * gib)), expected)
 
     def test_reference_resolution_compares_use_build_slot_and_origin(self):
         module = run_path(str(TOOLS / "prepare-reference.py"))
@@ -749,7 +979,8 @@ class ReferenceWorkerTests(unittest.TestCase):
     def wizard_config(self, **changes):
         return dict(reference_wizard.FIXED_OPTIONS, hostname="hypr-test", account="vmadmin",
                     system_language="en_US.UTF-8", regional_formats="pl_PL.UTF-8",
-                    console_keymap="pl", graphical_keymaps="us,pl", timezone="UTC", **changes)
+                    console_keymap="pl", graphical_keymaps="us,pl", timezone="UTC",
+                    **{"graphics_driver": "auto", **changes})
 
     def test_preparation_reports_the_current_step_before_expensive_operations(self):
         build = run_path(str(TOOLS / "prepare-reference.py"))["build_prepared"]
@@ -785,7 +1016,8 @@ class ReferenceWorkerTests(unittest.TestCase):
                   "resolve_packages", "fetch_packages", "verify_packages", "merge_packages", "build_initramfs",
                   "archive_system"]
 
-        def acquire(_workspace, report, *, desktop, init):
+        def acquire(_workspace, report, *, desktop, init, hardware):
+            self.assertIsNone(hardware)
             self.assertEqual(desktop, "none")
             self.assertEqual(init, "systemd")
             for stage in stages:

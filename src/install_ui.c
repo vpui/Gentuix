@@ -136,10 +136,12 @@ static gboolean show_plan(InstallDialog *view, struct json_object *message)
 
     g_autofree char *capacity = g_format_size_full(json_object_get_uint64(size), G_FORMAT_SIZE_IEC_UNITS);
     g_autofree char *minimum = g_format_size_full(json_object_get_uint64(required), G_FORMAT_SIZE_IEC_UNITS);
+    const char *hardware = string_member(config, "hardware_profile");
+    g_autofree char *system = hardware ? g_strdup_printf("%s (%s)", desktop_name, hardware) : g_strdup(desktop_name);
     const TranslationField fields[] = {
         {"disk", stable}, {"capacity", capacity}, {"minimum", minimum},
         {"account", account}, {"hostname", hostname},
-        {"desktop", desktop_name},
+        {"desktop", system},
     };
     g_autofree char *summary = tr_fields(view->text, "install.summary", fields, G_N_ELEMENTS(fields));
     if (!summary) {

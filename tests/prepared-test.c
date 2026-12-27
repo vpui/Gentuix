@@ -331,6 +331,91 @@ static struct json_object *add_desktop_package_rows(Fixture *fixture, struct jso
     return packages;
 }
 
+static void hardware_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    const char *const rows[][3] = {
+        {"=sys-firmware/intel-microcode-20260925_p20260925", "binary", "initramfs split-ucode"},
+        {"=sys-firmware/sof-firmware-2026.09.2", "binary", ""},
+        {"=sys-kernel/linux-firmware-20261019", "binary", "initramfs redistributable"},
+        {"=x11-drivers/nvidia-drivers-595.112.07-r2", "source", "X dist-kernel modules tools wayland"},
+    };
+    add_desktop_package_rows(fixture, resolution, rows, 3);
+    set_string(configuration, "hardware_profile", "open");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode");
+    accepts(fixture, NULL);
+
+    /* A physical machine needs both the administrator's option and a hardware profile. */
+    fixture->facts.virtual_machine = PREPARED_NO;
+    refuses(fixture, PREPARED_UNSAFE_RUNTIME);
+    fixture->facts.physical_machine_authorized = PREPARED_YES;
+    accepts(fixture, NULL);
+    fixture->facts.virtual_machine = PREPARED_UNKNOWN;
+    refuses(fixture, PREPARED_UNSAFE_RUNTIME);
+    fixture->facts.virtual_machine = PREPARED_NO;
+    json_object_object_del(configuration, "hardware_profile");
+    refuses(fixture, PREPARED_UNSAFE_RUNTIME);
+    fixture->facts.virtual_machine = PREPARED_YES;
+    refuses(fixture, PREPARED_POLICY);
+
+    /* The proprietary driver needs its own profile and licence. */
+    set_string(configuration, "hardware_profile", "open");
+    add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    refuses(fixture, PREPARED_POLICY);
+    set_string(configuration, "hardware_profile", "nvidia-595");
+    set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "desktop_profile", "hyprland");
+    set_string(configuration, "desktop_variant", "sddm-uwsm");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "hardware_profile", "nvidia-390");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
+static void nvidia_desktop_policy(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    const char *const rows[][3] = {
+        {"=gnome-extra/polkit-gnome-0.105-r2", "binary", ""},
+        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X wayland"},
+        {"=sys-firmware/intel-microcode-20260925_p20260925", "binary", "initramfs split-ucode"},
+        {"=sys-firmware/sof-firmware-2026.09.2", "binary", ""},
+        {"=sys-kernel/linux-firmware-20261019", "binary", "initramfs redistributable"},
+        {"=x11-base/xorg-server-21.1.26", "binary", "udev"},
+        {"=x11-drivers/nvidia-drivers-580.196.07", "source", "X dist-kernel modules tools wayland"},
+        {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
+        {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
+        {"=xfce-base/xfce4-meta-4.20", "source", ""},
+        {"=xfce-base/xfce4-session-4.20.4", "binary", "X policykit xscreensaver"},
+        {"=xfce-base/xfwm4-4.20.0", "binary", ""},
+        {"=xfce-extra/xfce4-screensaver-4.20.2", "binary", "X locking pam systemd"},
+    };
+    struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    set_string(configuration, "desktop_profile", "xfce");
+    set_string(configuration, "desktop_variant", "lightdm-x11");
+    set_string(configuration, "hardware_profile", "nvidia-580");
+    set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025");
+    accepts(fixture, NULL);
+    set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025");
+    set_string(configuration, "desktop_variant", "lightdm-x11-vmsvga");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "desktop_variant", "lightdm-x11");
+    set_string(configuration, "hardware_profile", "nvidia-595");
+    refuses(fixture, PREPARED_POLICY);
+    set_string(configuration, "hardware_profile", "nvidia-580");
+    set_string(json_object_array_get_idx(packages, 8), "use", "X modules tools wayland");
+    refuses(fixture, PREPARED_POLICY);
+}
+
 static void openrc_console_policy(Fixture *fixture, gconstpointer unused)
 {
     (void)unused;
@@ -703,6 +788,8 @@ int main(int argc, char **argv)
     g_test_add("/prepared/capacity", Fixture, NULL, setup, rejects_capacity, teardown);
     g_test_add("/prepared/stale-artifact-and-closure", Fixture, NULL, setup, rejects_unverified_artifacts, teardown);
     g_test_add("/prepared/package-policy", Fixture, NULL, setup, rejects_policy_conflict, teardown);
+    g_test_add("/prepared/hardware-policy", Fixture, NULL, setup, hardware_policy, teardown);
+    g_test_add("/prepared/nvidia-desktop-policy", Fixture, NULL, setup, nvidia_desktop_policy, teardown);
     g_test_add("/prepared/openrc-console-policy", Fixture, NULL, setup, openrc_console_policy, teardown);
     g_test_add("/prepared/regional-preferences", Fixture, NULL, setup, regional_preferences, teardown);
     g_test_add("/prepared/hyprland-policy", Fixture, NULL, setup, hyprland_policy, teardown);

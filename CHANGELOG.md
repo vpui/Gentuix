@@ -2,6 +2,15 @@
 
 ## Development
 
+- Local `0.3.2-dev.34` keeps working after Gentoo withdraws binary packages. On 27 December 2026 the binhost no longer had nghttp2 1.70.0 or parted 3.7, and every graphical profile stopped before preparation, including the published dev.28. `data/reviewed-packages.json` now lists every version selected by the pinned trees. Portage builds a listed version from source when its signed binary is gone and still refuses any other version. Builds use one compiler job per 2 GiB of RAM.
+- Local `0.3.2-dev.34` prepared a complete Gentoo system with Xfce and the NVIDIA 595 driver, including the kernel modules. The worker installed it on an emulated UEFI computer with an NVMe disk. It booted twice from that disk to LightDM, and the Xfce session opened with no failed services. A physical NVIDIA card has not been tested. [Results](docs/sprzet.md#gentoo-z-xfce-i-sterownikiem-nvidia-595)
+- Added `tools/survey-packages.py`, which resolves all profiles in the pinned stage3 without installing packages. A weekly workflow compares the result with the live binhost.
+- Local `0.3.2-dev.33` adds graphics driver profiles for Intel, AMD and NVIDIA. The wizard offers open drivers or the proprietary NVIDIA driver, and the worker picks the 580 or 595 branch from the PCI ID. Hardware profiles add firmware and Intel microcode, use the real GPU and accept licenses per package. Portage resolved every desktop with each profile on the pinned trees. No physical installation has been performed yet. [Hardware guide](docs/sprzet.md)
+- Local `0.3.2-dev.33` adds the experimental `--physical-machine` worker option for x86-64 UEFI computers. It accepts a LiveGUI written to USB and protects that whole disk. NVMe drives identified by EUI or NQN data no longer fail the target comparison. The worker installed a stand-in system on an emulated UEFI computer with an NVMe disk and USB live media, and it booted from that disk alone.
+- Local `0.3.2-dev.32` waits up to 10 seconds for udev to report the disk serial number or WWN. After one kexec the by-id link existed before the serial number, and the worker refused the disk. A disk without an identifier is still refused. A VM boot with this change is pending.
+- Local `0.3.2-dev.32` assembles the Minimal graphics runtime from the original LiveGUI ISO when it is attached to a second optical drive. Every range is still checked against the signed recipe. The stage3 download also tries a third mirror, and the wizard explains how to continue once Gentoo withdraws a pinned build.
+- Added `tools/check-pins.py` and a weekly workflow that report pinned Gentoo builds that are missing or older than 28 days.
+
 - Local `0.3.2-dev.31` sets readable, user-editable MATE Terminal colors under Menta. The generated dconf defaults passed a further disk-only boot on the installed dev.30 guest. A fresh installation of dev.31 is still pending.
 - Local `0.3.2-dev.30` installed MATE 1.28.0 from Gentoo Minimal on a blank VirtualBox disk. Two disk-only boots and three LightDM logins passed. Checks covered the panel, Caja, Marco, wired networking, audio, the GTK file chooser, polkit and screen locking.
 

@@ -30,7 +30,7 @@ FIXED_OPTIONS = {
 }
 PREFERENCES = {
     "hostname", "account", "system_language", "regional_formats", "console_keymap",
-    "graphical_keymaps", "timezone",
+    "graphical_keymaps", "timezone", "graphics_driver",
 }
 
 
@@ -89,7 +89,8 @@ def verify_selection(selection, disk):
                 if isinstance(alias, str) and candidate.fullmatch(alias)]
     if (selection["device_number"] != disk["device_number"] or
             selection["size_bytes"] != disk["size_bytes"] or not observed or
-            (prefix == "wwn" and not any(alias.startswith("wwn-") for alias in observed)) or
+            # udev links SATA and SAS names as wwn-0x… and NVMe names as nvme-eui.… or nvme-nvme.….
+            (prefix == "wwn" and not any(alias.startswith(("wwn-", "nvme-")) for alias in observed)) or
             read(device / "dev") != disk["device_number"]):
         raise Refusal("The disk selected in the wizard differs from the administrator's VM target.")
 

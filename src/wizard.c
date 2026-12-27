@@ -341,6 +341,7 @@ static void show_hardware(Wizard *wizard)
         const char *driver = device->driver ? device->driver : tr(&wizard->text, "hardware.no_graphics_driver");
         append(wizard->content, summary_row(description, driver));
     }
+    add_field(wizard, OPT_GRAPHICS);
     show_disks(wizard);
 }
 
@@ -751,7 +752,7 @@ static void show_page(Wizard *wizard, enum Page page)
                          tr(&wizard->text, page == PAGE_REVIEW ? "nav.close" : "nav.next"));
     gtk_button_set_label(GTK_BUTTON(wizard->defaults), tr(&wizard->text, "nav.defaults"));
     gtk_widget_set_sensitive(wizard->back, page > PAGE_WELCOME);
-    gtk_widget_set_sensitive(wizard->defaults, page != PAGE_HARDWARE && page != PAGE_REVIEW);
+    gtk_widget_set_sensitive(wizard->defaults, page != PAGE_REVIEW);
     rebuild_sidebar(wizard);
 
     clear(wizard->content);

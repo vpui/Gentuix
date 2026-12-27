@@ -728,77 +728,38 @@ class ReferenceWorkerTests(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE((root / relative).stat().st_mode), 0o755)
                 self.assertNotEqual(preparer["online_material"](desktop, "systemd"), f"prepared-{desktop}-dc117ab7.json")
 
-    def test_lxqt_source_fallbacks_are_version_and_profile_specific(self):
+    def test_withdrawn_binaries_are_built_from_the_reviewed_versions(self):
+        """The binhost drops old builds every week. The pinned tree still defines each version."""
         module = run_path(str(TOOLS / "prepare-reference.py"))
         read = module["resolution_transactions"]
-        # Exact selections from the pinned amd64 LXQt plan, including subslots.
-        for package in (
-            "dev-libs/libqtxdg-4.4.0", "kde-frameworks/breeze-icons-6.31.0:6/6.31",
-            "kde-frameworks/kconfig-6.31.0:6/6.31", "kde-frameworks/kidletime-6.31.0:6/6.31",
-            "kde-frameworks/solid-6.31.0:6/6.31", "kde-plasma/layer-shell-qt-6.7.6:6",
-            "kde-plasma/libkscreen-6.7.6:6/8", "lxqt-base/lxqt-qtplugin-2.4.0",
-            "net-libs/nghttp2-1.70.0:0/1.14", "x11-libs/libfm-qt-2.4.0:0/17",
-            "x11-misc/screengrab-3.2.0-r2", "x11-terms/qterminal-2.4.0",
+        for desktop, package, other in (
+            ("xfce", "sys-block/parted-3.7", "sys-block/parted-3.8"),
+            ("i3", "net-libs/nghttp2-1.70.0:0/1.14", "net-libs/nghttp2-1.70.0:0/1.15"),
+            ("lxqt", "x11-libs/libfm-qt-2.4.0:0/17", "x11-libs/libfm-qt-2.4.0-r1:0/17"),
+            ("mate", "app-cdr/brasero-3.12.4:0/3.1", "app-cdr/brasero-3.12.5:0/3.1"),
+            ("cinnamon", "net-libs/webkit-gtk-2.54.3-r410:4.1/0", "net-libs/webkit-gtk-2.54.3-r411:4.1/0"),
+            ("gnome", "media-video/ffmpeg-8.1.3-r1:0/60.62.62", "media-video/ffmpeg-8.1.4:0/60.62.62"),
+            ("plasma", "kde-frameworks/ki18n-6.31.0:6/6.31", "kde-frameworks/ki18n-6.31.0-r1:6/6.31"),
+            ("none", "sys-boot/grub-2.14-r5:2/2.14-r5", "sys-boot/grub-2.14-r6:2/2.14-r6"),
         ):
-            atom = package + "::gentoo"
-            cpv = package.split(":", 1)[0]
-            other = cpv.removesuffix("-r2") + "-r3"
-            row = f'[ebuild  N     ] {atom} USE="-test" 0 KiB\n'
-            with self.subTest(atom=atom):
-                self.assertEqual(read(row, "lxqt"), [("ebuild", atom, 'USE="-test"')])
-                for candidate, profile in ((row, "xfce"), (row, "cinnamon"), (row, "none"),
-                                           (row.replace(cpv, other), "lxqt"),
-                                           (row.replace("::gentoo", "::overlay"), "lxqt")):
-                    with self.subTest(candidate=candidate, profile=profile), self.assertRaises(module["PreparationError"]):
-                        read(candidate, profile)
-        with self.assertRaisesRegex(module["PreparationError"], "outside the reviewed reference"):
-            read("[ebuild  N     ] kde-frameworks/ki18n-6.31.0:6/6.31::gentoo 0 KiB\n", "lxqt")
-
-    def test_mate_source_fallbacks_match_the_pinned_plan(self):
-        module = run_path(str(TOOLS / "prepare-reference.py"))
-        read = module["resolution_transactions"]
-        for cpv, slot, revision, flags in (
-            ("gui-libs/gtk-4.22.5-r1", "4", "gtk-4.22.5-r2", 'USE="X cups introspection vulkan wayland"'),
-            ("net-libs/nghttp2-1.70.0", "0/1.14", "nghttp2-1.70.0-r1", 'USE="systemd xml"'),
-            ("x11-wm/marco-1.28.1-r2", "0/2", "marco-1.28.1-r3", 'USE="startup-notification"'),
-        ):
-            atom = f"{cpv}:{slot}::gentoo"
-            row = f"[ebuild  N     ] {atom} {flags} 42 KiB\n"
-            with self.subTest(atom=atom):
-                self.assertEqual(read(row, "mate"), [("ebuild", atom, flags)])
+            row = f'[ebuild  N     ] {package}::gentoo USE="-test" 42 KiB\n'
+            with self.subTest(desktop=desktop, package=package):
+                self.assertEqual(read(row, desktop), [("ebuild", package + "::gentoo", 'USE="-test"')])
+                with self.assertRaisesRegex(module["PreparationError"], "outside the reviewed reference"):
+                    read(row.replace(package, other), desktop)
                 with self.assertRaisesRegex(module["PreparationError"], "Unexpected Portage origin"):
-                    read(row.replace("::gentoo", "::overlay"), "mate")
-                # LXQt already permits this nghttp2 version independently.
-                for candidate, profile in ((row, "xfce"), (row, "cinnamon"), (row, "none"),
-                                           (row.replace(cpv.split("/")[1], revision), "mate")):
-                    with self.subTest(candidate=candidate, profile=profile), self.assertRaisesRegex(
-                            module["PreparationError"], "outside the reviewed reference"):
-                        read(candidate, profile)
+                    read(row.replace("::gentoo", "::overlay"), desktop)
+        for desktop, package in (("none", "sys-block/parted-3.7"), ("xfce", "kde-plasma/kwin-6.7.6-r1:6"),
+                                 ("lxqt", "dev-python/fastjsonschema-2.22.2")):
+            with self.subTest(foreign=desktop), self.assertRaises(module["PreparationError"]):
+                read(f"[ebuild  N     ] {package}::gentoo 0 KiB\n", desktop)
 
-    def test_fastjsonschema_source_is_pinned_to_cinnamon(self):
-        module = run_path(str(TOOLS / "prepare-reference.py"))
-        read = module["resolution_transactions"]
-        atom = "dev-python/fastjsonschema-2.22.2::gentoo"
-        flags = 'USE="-test" PYTHON_TARGETS="python3_14 -python3_12 -python3_13"'
-        row = f"[ebuild  N     ] {atom} {flags} 377 KiB\n"
-        self.assertEqual(read(row, "cinnamon"), [("ebuild", atom, flags)])
-        for candidate, profile in ((row, "lxqt"), (row, "none"),
-                                   (row.replace("2.22.2", "2.22.3"), "cinnamon"),
-                                   (row.replace("2.22.2", "2.22.2-r1"), "cinnamon"),
-                                   (row.replace("::gentoo", "::overlay"), "cinnamon")):
-            with self.subTest(candidate=candidate, profile=profile), self.assertRaises(module["PreparationError"]):
-                read(candidate, profile)
-
-    def test_plasma_source_fallback_matches_the_pinned_kde_frameworks(self):
-        preparer = run_path(str(TOOLS / "prepare-reference.py"))
-        transactions = preparer["resolution_transactions"]
-        for package in ("ki18n", "breeze-icons"):
-            atom = f"kde-frameworks/{package}-6.31.0:6/6.31::gentoo"
-            row = f"[ebuild  N     ] {atom} USE=\"-test\" 0 KiB\n"
-            with self.subTest(package=package):
-                self.assertEqual(transactions(row, "plasma"), [("ebuild", atom, 'USE="-test"')])
-                with self.assertRaisesRegex(preparer["PreparationError"], "outside the reviewed reference"):
-                    transactions(row.replace("6.31.0:6", "6.31.0-r1:6"), "plasma")
+    def test_compiler_jobs_follow_processors_and_memory(self):
+        jobs = run_path(str(TOOLS / "prepare-reference.py"))["compiler_jobs"]
+        gib = 1024**3
+        for processors, memory, expected in ((1, 16, 1), (8, 2, 1), (8, 4, 2), (8, 16, 8), (4, 1.5, 1), (32, 32, 16)):
+            with self.subTest(processors=processors, memory=memory):
+                self.assertEqual(jobs(processors, int(memory * gib)), expected)
 
     def test_reference_resolution_compares_use_build_slot_and_origin(self):
         module = run_path(str(TOOLS / "prepare-reference.py"))

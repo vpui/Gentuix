@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Resolve every online profile in the pinned stage3, without installing a package.
+
+The default mode compares today's binhost with data/reviewed-packages.json. The --write
+mode resolves the profiles entirely from source and replaces that file. Run both in a
+root shell of a disposable machine.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from runpy import run_path
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from reference_hardware import HARDWARE_PROFILES
+from reference_profiles import ONLINE_DESKTOPS
+from reference_sources import OPENRC_STAGE, SYSTEMD_STAGE, acquire, repository_pin
+from reference_storage import Refusal
+
+REVIEW = Path(__file__).resolve().parents[1] / "data/reviewed-packages.json"
+ROW = re.compile(r"^\[(binary|ebuild)\s+[^]]+\]\s+(\S+)::gentoo\s", re.MULTILINE)
+
+
+class Resolved(Exception):
+    """The plan is complete. Stop before Portage fetches a package."""
+
+
+def cases():
+    yield "none", None, "openrc"
+    for desktop in ("none", *ONLINE_DESKTOPS):
+        yield desktop, None, "systemd"
+        for hardware in HARDWARE_PROFILES:
+            if desktop != "none" or hardware == "open":
+                yield desktop, hardware, "systemd"
+
+
+def unpack(work, sources, destination):
+    destination.mkdir()
+    destination.chmod(0o755)
+    work.unpack(sources.stage3, destination)
+    repository = destination / "var/db/repos/gentoo"
+    repository.mkdir(parents=True, exist_ok=True)
+    for directory in (repository.parent, repository):
+        directory.chmod(0o755)
+    work.unpack(sources.repo_archive, repository)
+
+
+def resolve(module, workspace, run_dir, case, bases, from_source):
+    desktop, hardware, init = case
+    work = module["Work"](run_dir)
+    key = repository_pin(desktop).revision, init
+    if key not in bases:
+        sources = acquire(workspace, lambda stage: None, desktop,
+                          stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
+        base = run_dir / f"base-{len(bases)}"
+        unpack(work, sources, base)
+        bases[key] = sources, base
+    sources, base = bases[key]
+    upper, scratch = work.run_dir / "upper", work.run_dir / "scratch"
+    upper.mkdir()
+    upper.chmod(0o755)
+    scratch.mkdir()
+    subprocess.run(("mount", "-t", "overlay", "overlay", "-o",
+                    f"lowerdir={base},upperdir={upper},workdir={scratch}", work.root), check=True)
+    chroot, plans = work.chroot, []
+
+    def limited(command, *args, **options):
+        if command == "getuto" and from_source:
+            return None
+        if command == "emerge" and "--pretend" not in args:
+            raise Refusal("The survey never installs or fetches packages.")
+        if from_source:
+            args = tuple("--usepkg=n" if arg == "--usepkg=y" else arg for arg in args if arg != "--getbinpkg=y")
+        return chroot(command, *args, **options)
+
+    def captured(output, *_):
+        plans.append(output)
+        raise Resolved
+
+    work.chroot = limited
+    prepare = module["prepare_packages"]
+    try:
+        module["configure_portage"](work, desktop, init=init, hardware=hardware)
+        with patch.dict(prepare.__globals__, resolution_transactions=captured):
+            prepare(work, sources.kernel_artifact, {}, desktop, init=init, hardware=hardware,
+                    report=lambda stage: None)
+    except Resolved:
+        return plans[0]
+    finally:
+        subprocess.run(("umount", work.root), check=True)
+        # Only the Plasma tree lacks generated metadata. Keep what Portage computed for its next profile.
+        metadata = upper / "var/cache/edb/dep"
+        if metadata.is_dir():
+            shutil.copytree(metadata, base / "var/cache/edb/dep", dirs_exist_ok=True)
+            subprocess.run(("chown", "-R", "--reference", metadata, base / "var/cache/edb/dep"), check=True)
+        shutil.rmtree(work.run_dir)
+    raise Refusal("Portage did not return a plan.")
+
+
+def reviewed(plans):
+    """Store the shared packages once and list only the additions of each hardware profile."""
+    result = {}
+    for (desktop, hardware, _), output in plans.items():
+        record = result.setdefault(desktop, {"revision": repository_pin(desktop).revision,
+                                             "packages": set(), "hardware": {}})
+        packages = {row[2] for row in ROW.finditer(output)}
+        if hardware is None:
+            record["packages"] |= packages
+        else:
+            record["hardware"][hardware] = packages
+    for record in result.values():
+        record["hardware"] = {name: sorted(packages - record["packages"])
+                              for name, packages in record["hardware"].items()}
+        record["packages"] = sorted(record["packages"])
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workspace", type=Path, help="private directory for sources and temporary systems")
+    parser.add_argument("--write", action="store_true", help="replace data/reviewed-packages.json")
+    args = parser.parse_args()
+    os.umask(0o077)
+    module = run_path(str(Path(__file__).with_name("prepare-reference.py")))
+    if os.geteuid() != 0:
+        parser.error("use a root shell on a disposable machine")
+    module["isolate_mounts"]()
+    workspace = args.workspace.resolve(strict=True)
+    run_dir = Path(tempfile.mkdtemp(dir=workspace, prefix="survey-"))
+    plans, bases, refused = {}, {}, 0
+    try:
+        for case in cases():
+            desktop, hardware, init = case
+            name = f"{desktop}, {hardware or 'virtual machine'}, {init}"
+            try:
+                output = plans[case] = resolve(module, workspace, run_dir, case, bases, args.write)
+                methods = [row[1] for row in ROW.finditer(output)]
+                if not args.write:
+                    module["resolution_transactions"](output, desktop, hardware)
+                print(f"OK {name}: {methods.count('binary')} binary, {methods.count('ebuild')} source", flush=True)
+            except Refusal as error:
+                refused += 1
+                print(f"REFUSED {name}: {error}", flush=True)
+    finally:
+        shutil.rmtree(run_dir)
+    if args.write and not refused:
+        REVIEW.write_text(json.dumps(reviewed(plans), indent=1) + "\n", encoding="ascii")
+        REVIEW.chmod(0o644)
+    return bool(refused)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

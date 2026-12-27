@@ -82,11 +82,6 @@ class HardwareTests(unittest.TestCase):
             for atom in profile.packages:
                 self.assertIn(f'"{atom}"', gate)
 
-    def test_every_source_exception_is_an_exact_version(self):
-        for name, profile in hardware.HARDWARE_PROFILES.items():
-            for atom in profile.source_atoms:
-                self.assertRegex(atom, r"^[a-z0-9-]+/[A-Za-z0-9_-]+-[0-9][A-Za-z0-9._]*(-r[0-9]+)?$", name)
-
     def test_report_explains_the_choice_without_changing_anything(self):
         output = io.StringIO()
         with redirect_stdout(output):

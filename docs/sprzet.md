@@ -58,7 +58,7 @@ Wykonawca chroni cały nośnik USB, z którego działa system live, oraz wszystk
 
 ## Zakres sprawdzenia
 
-Portage 3.0.77 rozwiązało zależności dla ośmiu profili z wyborem `open` i siedmiu pulpitów z obiema gałęziami NVIDIA na przypiętych drzewach Gentoo `0695056` i, dla Plasmy, `78e149f`. Lista zainstalowanych pakietów odtwarzała stage3 desktop z 22 listopada 2026. Test nie korzystał z serwera pakietów binarnych. Wszystkie dodatkowe pakiety są na liście dopuszczonych wersji, a niezależna bramka w C przyjęła plany zbudowane z tych list. Próba nie obejmuje kompilacji sterownika NVIDIA.
+Portage 3.0.77 rozwiązało zależności dla ośmiu profili z wyborem `open` i siedmiu pulpitów z obiema gałęziami NVIDIA na przypiętych drzewach Gentoo `0695056` i, dla Plasmy, `78e149f`. Lista zainstalowanych pakietów odtwarzała stage3 desktop z 22 listopada 2026. Test nie korzystał z serwera pakietów binarnych. Niezależna bramka w C przyjęła plany zbudowane z tych list. Próba nie obejmuje kompilacji sterownika NVIDIA.
 
 27 grudnia 2026 wykonawca `dev.33` przeszedł próbę na emulowanym komputerze w QEMU. DMI wskazywało laptop, a nie maszynę referencyjną. Użyto UEFI z obecnym i wyłączonym Secure Boot, systemu live z partycji ISO na nośniku USB, dysku docelowego NVMe 16 GiB i osobnego roboczego ext4.
 

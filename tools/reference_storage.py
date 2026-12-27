@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,7 @@ GIB = 1024 * MIB
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
 SYS_BLOCK = Path("/sys/dev/block")
 DEV_BLOCK = Path("/dev/block")
+UDEV_WAIT = 10
 
 
 class Refusal(RuntimeError):
@@ -221,6 +223,18 @@ def stable_device(by_id):
     return by_id.resolve(strict=True)
 
 
+def udev_properties(directory):
+    # After kexec the by-id link can exist before udev restores the serial number to its database.
+    deadline = time.monotonic() + UDEV_WAIT
+    while True:
+        properties = dict(line.split("=", 1) for line in run(
+            "udevadm", "info", "--query=property", "--path", str(directory),
+            capture=True).stdout.splitlines() if "=" in line)
+        if properties.get("ID_WWN") or properties.get("ID_SERIAL") or time.monotonic() >= deadline:
+            return properties
+        time.sleep(0.5)
+
+
 def identity(by_id, workspace, *, exclusive=False):
     records = mounts()
     protected = protect_live(records)
@@ -239,9 +253,7 @@ def identity(by_id, workspace, *, exclusive=False):
         if not (directory / "slaves").is_dir() or any((directory / "slaves").iterdir()):
             raise Refusal("Stacked or unidentified block targets are outside the reference path.")
         check_in_use(number, directory, protected)
-        properties = dict(line.split("=", 1) for line in run(
-            "udevadm", "info", "--query=property", "--path", str(directory),
-            capture=True).stdout.splitlines() if "=" in line)
+        properties = udev_properties(directory)
         if properties.get("DEVTYPE") != "disk" or properties.get("DEVNAME") != str(path):
             raise Refusal("udev cannot confirm the selected whole disk.")
         stable = properties.get("ID_WWN") or properties.get("ID_SERIAL")

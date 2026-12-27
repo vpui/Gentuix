@@ -2,6 +2,10 @@
 
 ## Development
 
+- Local `0.3.2-dev.32` waits up to 10 seconds for udev to report the disk serial number or WWN. After one kexec the by-id link existed before the serial number, and the worker refused the disk. A disk without an identifier is still refused. A VM boot with this change is pending.
+- Local `0.3.2-dev.32` assembles the Minimal graphics runtime from the original LiveGUI ISO when it is attached to a second optical drive. Every range is still checked against the signed recipe. The stage3 download also tries a third mirror, and the wizard explains how to continue once Gentoo withdraws a pinned build.
+- Added `tools/check-pins.py` and a weekly workflow that report pinned Gentoo builds that are missing or older than 28 days.
+
 - Local `0.3.2-dev.31` sets readable, user-editable MATE Terminal colors under Menta. The generated dconf defaults passed a further disk-only boot on the installed dev.30 guest. A fresh installation of dev.31 is still pending.
 - Local `0.3.2-dev.30` installed MATE 1.28.0 from Gentoo Minimal on a blank VirtualBox disk. Two disk-only boots and three LightDM logins passed. Checks covered the panel, Caja, Marco, wired networking, audio, the GTK file chooser, polkit and screen locking.
 

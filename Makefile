@@ -82,6 +82,7 @@ check-reference:
 	bash -n tests/lightdm.sh && bash tests/mate/offline.sh
 	python3 tests/reference-worker-test.py
 	python3 tests/reference-sources-test.py
+	python3 tests/check-pins-test.py
 	python3 tests/hyprland-session-test.py
 	python3 tests/minimal-runtime-test.py
 

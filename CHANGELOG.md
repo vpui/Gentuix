@@ -2,6 +2,8 @@
 
 ## Development
 
+- Local `0.3.2-dev.35` selects the NVIDIA branch from the device list published by NVIDIA. A card missing from that list, such as one newer than the driver, is refused for the proprietary driver and keeps the open one. Earlier builds gave it the 595 driver, which blocks nouveau and would have left the computer without a display.
+- Local `0.3.2-dev.35` copies the reviewed package list into the Minimal runtime. The dev.34 Minimal package lacked it, so preparation from Minimal stopped before any disk change.
 - Local `0.3.2-dev.34` keeps working after Gentoo withdraws binary packages. On 27 December 2026 the binhost no longer had nghttp2 1.70.0 or parted 3.7, and every graphical profile stopped before preparation, including the published dev.28. `data/reviewed-packages.json` now lists every version selected by the pinned trees. Portage builds a listed version from source when its signed binary is gone and still refuses any other version. Builds use one compiler job per 2 GiB of RAM.
 - Local `0.3.2-dev.34` prepared a complete Gentoo system with Xfce and the NVIDIA 595 driver, including the kernel modules. The worker installed it on an emulated UEFI computer with an NVMe disk. It booted twice from that disk to LightDM, and the Xfce session opened with no failed services. A physical NVIDIA card has not been tested. [Results](docs/sprzet.md#gentoo-z-xfce-i-sterownikiem-nvidia-595)
 - Added `tools/survey-packages.py`, which resolves all profiles in the pinned stage3 without installing packages. A weekly workflow compares the result with the live binhost.

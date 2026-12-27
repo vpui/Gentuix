@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Choose graphics drivers and firmware for the machine that will run the installed system."""
 
+import json
 from pathlib import Path
 from typing import NamedTuple
 
@@ -11,8 +12,9 @@ from reference_storage import Refusal, read
 INTEL, AMD, NVIDIA = "0x8086", "0x1002", "0x10de"
 VENDORS = {INTEL: "Intel", AMD: "AMD", NVIDIA: "NVIDIA", "0x15ad": "VMware SVGA"}
 GRAPHICS_CHOICES = ("auto", "nvidia")
-# Boundaries follow the chip names in pci.ids. Maxwell starts at 0x1340 and Turing at 0x1e02.
-NVIDIA_580_FIRST, NVIDIA_595_FIRST = 0x1340, 0x1E00
+# PCI IDs from supported-gpus.json in NVIDIA 595.112.07. That file assigns older cards to the 580 branch.
+NVIDIA_DEVICES = json.loads((Path(__file__).resolve().parents[1] / "data/nvidia-devices.json").read_text(encoding="ascii"))
+NVIDIA_OLDEST = 0x1340
 
 FIRMWARE = "=sys-kernel/linux-firmware-20261019"
 MICROCODE = "=sys-firmware/intel-microcode-20260925_p20260925"
@@ -80,9 +82,14 @@ def nvidia_branch(adapters):
     cards = [int(adapter.device, 16) for adapter in adapters if adapter.vendor == NVIDIA]
     if not cards:
         raise Refusal("No NVIDIA graphics adapter was found. Choose the automatic drivers.")
-    if min(cards) < NVIDIA_580_FIRST:
+    if min(cards) < NVIDIA_OLDEST:
         raise Refusal("This NVIDIA card is too old for the packaged drivers. Choose the automatic drivers to use nouveau.")
-    branches = {"nvidia-595" if card >= NVIDIA_595_FIRST else "nvidia-580" for card in cards}
+    supported = {int(device, 16): branch for branch, devices in NVIDIA_DEVICES.items() for device in devices}
+    unlisted = sorted(set(cards) - set(supported))
+    if unlisted:
+        # The proprietary package blocks nouveau. An unsupported card would then have no driver.
+        raise Refusal(f"The packaged NVIDIA driver does not list the card {unlisted[0]:#06x}. Choose the automatic drivers.")
+    branches = {supported[card] for card in cards}
     if len(branches) != 1:
         raise Refusal("The NVIDIA cards need different driver branches. Choose the automatic drivers.")
     return branches.pop()

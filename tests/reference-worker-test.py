@@ -382,12 +382,39 @@ class ReferenceWorkerTests(unittest.TestCase):
         configure = worker["configure_lightdm_session"]
         rendering = "etc/environment.d/80-gentuix-vmsvga.conf"
         for hardware, session in ((None, "cinnamon2d"), ("open", "cinnamon")):
+            run = Mock()
             with self.subTest(hardware=hardware), tempfile.TemporaryDirectory() as directory, \
-                 patch.dict(configure.__globals__, run=Mock()):
+                 patch.dict(configure.__globals__, run=run):
                 root = Path(directory)
                 configure(root, "cinnamon", "pl", hardware)
+                enabled = {name for call in run.call_args_list if "enable" in call.args for name in call.args}
+                self.assertIn("NetworkManager.service", enabled)
+                self.assertEqual("bluetooth.service" in enabled, hardware is not None)
                 self.assertEqual((root / rendering).exists(), hardware is None)
                 self.assertIn(f"user-session={session}\n", (root / "etc/lightdm/lightdm.conf.d/80-gentuix.conf").read_text())
+
+    def test_hardware_archive_needs_bluetooth_and_driver_files_before_approval(self):
+        worker = run_path(str(TOOLS / "install-reference.py"))
+        check = worker["checked_boot"]
+        boot = {"version": "6.18-test", "kernel": "boot/vmlinuz-test", "initramfs": "boot/initramfs-test",
+                "loader": "grub-efi", "kernel_sha256": "k", "initramfs_sha256": "i"}
+        files = {"etc/os-release", "usr/bin/sudo", "usr/bin/env-update", "usr/bin/grub-install",
+                 "usr/lib/systemd/systemd", boot["kernel"], boot["initramfs"], "usr/lib/systemd/system/NetworkManager.service",
+                 "usr/lib/systemd/system/systemd-resolved.service", "usr/lib/systemd/system/lightdm.service",
+                 "usr/lib/systemd/system/bluetooth.service", "usr/lib/firmware", "usr/bin/nvidia-smi",
+                 "usr/lib/modules/6.18-test/video/nvidia.ko", "usr/lib/modules/6.18-test/video/nvidia-drm.ko",
+                 *worker["ONLINE_DESKTOPS"]["xfce"].session_files}
+        sums = {boot["kernel"]: "k", boot["initramfs"]: "i"}
+
+        def verify(entries):
+            with patch.dict(check.__globals__, inspect_system_tree=lambda *_: (entries, sums)):
+                check(None, boot, {"packages": []}, "xfce", hardware="nvidia-595")
+
+        verify(files)
+        for missing in ("usr/lib/systemd/system/bluetooth.service", "usr/lib/modules/6.18-test/video/nvidia.ko",
+                        "usr/bin/nvidia-smi"):
+            with self.subTest(missing=missing), self.assertRaisesRegex(worker["Refusal"], "lacks"):
+                verify(files - {missing})
 
     def test_hardware_boot_entry_keeps_the_console_on_the_screen(self):
         install_grub = run_path(str(TOOLS / "install-reference.py"))["install_grub"]

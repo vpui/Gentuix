@@ -54,6 +54,8 @@ static const char *minimal_label(const char *release)
         return "Gentoo-amd64-20261101";
     if (strcmp(release, "6.18.65") == 0)
         return "Gentoo-amd64-20261129";
+    if (strcmp(release, "6.18.68") == 0)
+        return "Gentoo-amd64-20261220";
     return NULL;
 }
 

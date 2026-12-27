@@ -191,6 +191,8 @@ def checked_boot(archive, boot, resolution, desktop="none", *, init="systemd", h
             units.append("systemd-networkd.service")
         else:
             units.extend(("NetworkManager.service", reference.display_manager if reference else "sddm.service"))
+            if hardware:
+                units.append("bluetooth.service")
     for unit in units:
         if not any(name.endswith("/" + unit) for name in entries):
             raise Refusal(f"The prepared filesystem lacks {unit}.")
@@ -520,7 +522,8 @@ def configure_desktop(root, display_manager, settings, hardware=None):
         write_target(desktop_config_path(root, relative), content)
     systemctl = ("chroot", str(root), "systemctl", "--root=/")
     run(*systemctl, "disable", "systemd-networkd.socket", "systemd-networkd.service")
-    run(*systemctl, "enable", "NetworkManager.service", display_manager)
+    services = ("bluetooth.service",) if hardware else ()
+    run(*systemctl, "enable", "NetworkManager.service", display_manager, *services)
     run(*systemctl, "--global", "enable", "pipewire.socket", "pipewire-pulse.socket", "wireplumber.service")
     run(*systemctl, "set-default", "graphical.target")
 

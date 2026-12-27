@@ -18,6 +18,8 @@ Stage3 desktop zawiera już Mesę zbudowaną dla `amdgpu`, `intel`, `nouveau`, `
 
 Profile sprzętowe akceptują licencje tylko dla wskazanych pakietów: `linux-fw-redistributable`, `intel-ucode` i, po wyborze własnościowego sterownika, `NVIDIA-2025`. Plan zawiera ich pełną listę. Reszta systemu pozostaje przy `@FREE`.
 
+Każdy pulpit w profilu sprzętowym zawiera NetworkManager z obsługą Wi-Fi przez `wpa_supplicant` oraz włączoną usługę Bluetooth. Działanie konkretnych kart zależy od sterownika w jądrze i wymaga prób.
+
 Aby sprawdzić komputer bez zmian na dysku, uruchom LiveGUI i z katalogu pakietu wykonaj `./gentoo-installer --probe`. Sekcja **Dobór sterowników** pokaże wykryte karty i wynik obu wyborów.
 
 ## Instalacja

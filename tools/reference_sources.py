@@ -28,7 +28,8 @@ KERNEL_ARTIFACT_SHA512 = (
     "c727da2d55399b72c1f54a279258b06c98fb743169a02539316f65470cefed76152"
     "bf08428817484be0e3ac16d8f2f623da5974d720f93301b0fb7817308ecf0"
 )
-MIRRORS = ("distfiles.gentoo.org", "distfiles-cdn.gentoo.org")
+MIRRORS = ("distfiles.gentoo.org", "distfiles-cdn.gentoo.org", "gentoo.osuosl.org")
+AUTOBUILDS = "/releases/amd64/autobuilds/"
 CURL_ERRORS = {
     6: "DNS could not resolve the mirror.",
     7: "Could not connect to the mirror.",
@@ -64,13 +65,13 @@ class StagePin(NamedTuple):
 
 SYSTEMD_STAGE = StagePin(
     "stage3-amd64-desktop-systemd-20261122T164601Z.tar.xz",
-    "/releases/amd64/autobuilds/20261122T164601Z/", 905503944,
+    AUTOBUILDS + "20261122T164601Z/", 905503944,
     "a83a4a5b5f46b73655848931d19891579e37bbe85792e38a52e69d8f9b7205938356"
     "a5cec5157feef16bcda07560847c4f2e0319d342925b41e8499de148b955",
 )
 OPENRC_STAGE = StagePin(
     "stage3-amd64-desktop-openrc-20261122T164601Z.tar.xz",
-    "/releases/amd64/autobuilds/20261122T164601Z/", 898364208,
+    AUTOBUILDS + "20261122T164601Z/", 898364208,
     "7303caf1ce26ba6830625e4ac271032d8c1a7231c75501834b2e09ba79b6ae56b7bb"
     "7c95fe5ed8ff6582caf2ff57fe41b7f9265207ad6838d7e396ec46fc2c85",
 )
@@ -186,6 +187,7 @@ def run_fetch(*command, env=SAFE_ENV, timeout=630):
 
 def fetch_file(path, directory, limit, verify):
     failures = []
+    refused = 0
     # Allow large files to complete over slower links. The idle guard still aborts stalled connections.
     seconds = max(120, min(3600, 60 + (limit + MIB - 1) // MIB * 2))
     for mirror in MIRRORS:
@@ -200,12 +202,17 @@ def fetch_file(path, directory, limit, verify):
         except subprocess.CalledProcessError as error:
             detail = CURL_ERRORS.get(error.returncode, f"curl failed ({error.returncode}).")
             failures.append(f"{mirror}: {detail}")
+            refused += error.returncode == 22
         except subprocess.TimeoutExpired:
             failures.append(f"{mirror}: The transfer exceeded the overall time limit.")
         except (Refusal, OSError, subprocess.SubprocessError) as error:
             failures.append(f"{mirror}: {error}")
         path.unlink(missing_ok=True)
-    raise Refusal(f"Could not acquire verified {path.name}. {'; '.join(failures)}")
+    advice = ""
+    if refused == len(MIRRORS) and directory.startswith(AUTOBUILDS):
+        advice = (" Gentoo mirrors withdraw older images. As root, copy the stage3 and DIGESTS from the same Gentoo build "
+                  f"to the workspace, for example as reference-sources/{path.name}, and retry.")
+    raise Refusal(f"Could not acquire verified {path.name}. {'; '.join(failures)}{advice}")
 
 
 def fetch_repository(archive, pin):

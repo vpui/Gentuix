@@ -24,6 +24,7 @@ MAX_DOWNLOAD = 384 * MIB
 MAX_TREE = 384 * MIB
 MAX_BLOCK = 1024**2
 MIRRORS = ("distfiles.gentoo.org", "distfiles-cdn.gentoo.org", "gentoo.osuosl.org")
+OPTICAL_DEVICES = Path("/dev")
 STAGE = Path("gentoo-compact-stage")
 GUI_ROOT = STAGE / "gui/root"
 WORKER_TOOLS = (
@@ -52,6 +53,23 @@ def check_path(value):
     if path.is_absolute() or not path.parts or '..' in path.parts or str(path) != value or '\0' in value:
         raise ValueError(f"Invalid recipe path {value!r}.")
     return Path(path)
+
+
+def source_size(path):
+    # stat() reports zero for block devices. Seeking also measures an attached optical image.
+    with path.open("rb") as stream:
+        return stream.seek(0, os.SEEK_END)
+
+
+def optical_source(size, devices=None):
+    """Find an attached image with the recipe's exact size. Every range is still verified by SHA-256."""
+    for device in sorted((devices or OPTICAL_DEVICES).glob("sr[0-9]*")):
+        try:
+            if source_size(device) == size:
+                return device
+        except OSError:
+            continue  # An empty drive reports a missing medium.
+    return None
 
 
 def fetch_range(header, span, local_iso):
@@ -87,7 +105,8 @@ def fetch_range(header, span, local_iso):
             failures.append(f"{mirror} {error}")
         finally:
             connection.close()
-    raise OSError(f"Gentoo ISO range {start}-{last} unavailable ({', '.join(failures)}).")
+    raise OSError(f"Gentoo ISO range {start}-{last} unavailable ({', '.join(failures)}). "
+                  f"Gentoo mirrors withdraw older images. Attach the original {iso} to a second optical drive and retry.")
 
 
 def cache_ranges(recipe, directory, local_iso):
@@ -279,7 +298,11 @@ def prepare(recipe_path, package, output, local_iso, reference=None, prepare_con
             or not 0 < recipe["bytes"] <= 12 * 1024 * MIB
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}", recipe["kernel_version"])):
         raise ValueError("Unsupported Minimal recipe.")
-    if local_iso is not None and local_iso.stat().st_size != recipe["bytes"]:
+    if local_iso is None:
+        local_iso = optical_source(recipe["bytes"])
+        if local_iso is not None:
+            print(f"Using the attached {recipe['iso']} in {local_iso}.", flush=True)
+    elif source_size(local_iso) != recipe["bytes"]:
         raise ValueError("Local ISO size does not match the recipe.")
     if shutil.disk_usage(output.parent).free < MAX_DOWNLOAD + MAX_TREE + 192 * MIB:
         raise ValueError("At least 960 MiB of free space is required for Minimal runtime assembly.")

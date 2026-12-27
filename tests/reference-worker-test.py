@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
+import reference_storage
 import reference_wizard
 from reference_storage import Refusal, check_ext4_workspace_state
 
@@ -161,6 +162,55 @@ class ReferenceWorkerTests(unittest.TestCase):
             members = subprocess.check_output(["tar", "--list", "--file", archive], text=True).splitlines()
             self.assertIn("./etc/portage/make.conf", members)
             self.assertFalse(any(name.startswith("./etc/portage/gnupg") for name in members))
+
+    def inspect_disk(self, replies):
+        """Run identity() against a sysfs fixture whose udev answers arrive in the given order."""
+        clock = [0.0]
+        queries = []
+
+        def udev(*args, **kwargs):
+            queries.append(args)
+            extra = replies[min(len(queries), len(replies)) - 1]
+            return SimpleNamespace(stdout=f"DEVTYPE=disk\nDEVNAME={disk}\n{extra}")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            disk = root / "sda"
+            disk.write_bytes(bytes(4096))
+            block = root / "block"
+            (block / "slaves").mkdir(parents=True)
+            for name, value in (("ro", "0"), ("removable", "0"), ("size", "8")):
+                (block / name).write_text(value)
+            with patch.multiple(
+                reference_storage, mounts=Mock(), protect_live=Mock(return_value=set()), workspace_mount=Mock(),
+                stable_device=Mock(return_value=disk), device_number=Mock(return_value="8:0"),
+                sys_block=Mock(return_value=block), check_in_use=Mock(), run=udev,
+            ), patch.object(reference_storage.stat, "S_ISBLK", return_value=True), \
+                 patch.object(reference_storage.time, "monotonic", side_effect=lambda: clock[0]), \
+                 patch.object(reference_storage.time, "sleep", side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)):
+                try:
+                    facts, fd = reference_storage.identity(Path("/dev/disk/by-id/ata-test"), root)
+                    os.close(fd)
+                    return facts, clock[0]
+                except Refusal as error:
+                    return error, clock[0]
+
+    def test_disk_identity_waits_for_a_late_udev_record(self):
+        facts, elapsed = self.inspect_disk(["", "", "ID_SERIAL=VBOX_HARDDISK_VB1\n"])
+        self.assertEqual(facts["stable_id"], "serial:VBOX_HARDDISK_VB1")
+        self.assertGreater(elapsed, 0)
+
+    def test_disk_identity_does_not_delay_a_complete_udev_record(self):
+        facts, elapsed = self.inspect_disk(["ID_WWN=0x5000c500\nID_SERIAL=disk1\n"])
+        self.assertEqual(facts["stable_id"], "wwn:0x5000c500")
+        self.assertEqual(elapsed, 0)
+
+    def test_disk_without_identity_is_refused_after_a_bounded_wait(self):
+        refusal, elapsed = self.inspect_disk([""])
+        self.assertIsInstance(refusal, Refusal)
+        self.assertIn("lacks a usable WWN or serial number", str(refusal))
+        self.assertGreaterEqual(elapsed, 5)
+        self.assertLessEqual(elapsed, 15)
 
     def test_target_receives_unique_machine_identity(self):
         configure = run_path(str(TOOLS / "install-reference.py"))["configure"]

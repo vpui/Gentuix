@@ -13,6 +13,12 @@ make -j2 check check-reference check-ui
 sh tools/stage-github-release.sh dist/github-release "$RELEASE_NOTES" build/minimal-recipe
 ```
 
+Check the pinned inputs before staging. The command reports builds that the mirrors no longer carry and builds older than 28 days. Mirrors keep dated builds for about six weeks, so a release with an aging pin can stop working before its manifest expires. Keep local copies of the pinned stage3 archives, their DIGESTS and the LiveGUI ISO. The weekly `Gentoo inputs` workflow repeats the check for the stage3 archives and the kernel. The LiveGUI image is checked only when you pass the recipe.
+
+```sh
+python3 tools/check-pins.py --recipe build/minimal-recipe/runtime.json
+```
+
 The staging script builds from an export of the exact Git commit and uses the versioned download URL for this repository. It creates the binary bundles, the corresponding Gentuix source archive, the bootstrap and its command, its signed manifest, the commit identifier, the release notes and signed SHA-256 sums covering the staged assets. It verifies those sums and their signature before moving them to the output directory.
 
 If the compact runtime is still awaiting redistribution review, pass `--livegui-only` as the third argument to stage a LiveGUI development preview. State the scope in the release notes. The signed manifest then lists the LiveGUI package, and the bootstrap reports that this version has no Minimal package.

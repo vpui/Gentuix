@@ -215,6 +215,55 @@ class MinimalRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "failed verification"):
                 assemble.fetch_range({}, span, iso)
 
+    def test_uses_a_livegui_image_attached_to_a_second_optical_drive(self):
+        with tempfile.TemporaryDirectory() as work:
+            devices = Path(work)
+            (devices / "sr0").write_bytes(b"official Minimal medium")
+            (devices / "sr1").write_bytes(b"livegui image")
+            (devices / "sda").write_bytes(b"livegui image")
+            self.assertEqual(assemble.optical_source(len(b"livegui image"), devices), devices / "sr1")
+            self.assertIsNone(assemble.optical_source(4096, devices))
+
+    def test_an_empty_optical_drive_does_not_stop_the_mirror_download(self):
+        with tempfile.TemporaryDirectory() as work:
+            devices = Path(work)
+            (devices / "sr1").symlink_to(devices / "no-medium")
+            self.assertIsNone(assemble.optical_source(13, devices))
+
+    def test_assembly_reads_the_attached_image_before_trying_the_mirrors(self):
+        class Selected(Exception):
+            pass
+
+        def selected(recipe, directory, local_iso):
+            raise Selected(local_iso)
+
+        recipe = {"schema": 1, "iso": "livegui-amd64-20261129T170102Z.iso", "bytes": 13, "kernel_version": "7.3.6"}
+        with tempfile.TemporaryDirectory() as work:
+            image = Path(work) / "sr1"
+            image.write_bytes(b"livegui image")
+            path = Path(work) / "runtime.json"
+            path.write_text(json.dumps(recipe))
+            space = SimpleNamespace(free=2 * 1024**3)
+            with patch.object(assemble, "OPTICAL_DEVICES", Path(work)), patch.object(assemble, "cache_ranges", selected), \
+                 patch.object(assemble.shutil, "disk_usage", return_value=space):
+                with self.assertRaises(Selected) as chosen:
+                    assemble.prepare(path, Path(work), Path(work) / "output", None)
+        self.assertEqual(chosen.exception.args, (image,))
+
+    def test_measures_a_block_device_whose_stat_size_is_zero(self):
+        with tempfile.TemporaryDirectory() as work:
+            image = Path(work) / "sr1"
+            image.write_bytes(b"livegui image")
+            with patch.object(Path, "stat", return_value=SimpleNamespace(st_size=0)):
+                self.assertEqual(assemble.source_size(image), len(b"livegui image"))
+
+    def test_unavailable_range_explains_how_to_continue_without_the_mirrors(self):
+        header = {"iso": "livegui-amd64-20261129T170102Z.iso", "bytes": 20}
+        with patch.object(assemble.http.client, "HTTPSConnection") as connection:
+            connection.return_value.getresponse.return_value.status = 404
+            with self.assertRaisesRegex(OSError, "second optical drive"):
+                assemble.fetch_range(header, (0, 4, assemble.sha256(b"test")), None)
+
     def test_extracts_the_full_iso_file_when_rock_ridge_returns_the_last_extent(self):
         script = Path(__file__).resolve().parents[1] / "tools/extract-minimal-source.py"
         extractor = runpy.run_path(str(script))

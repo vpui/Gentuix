@@ -23,7 +23,7 @@ Lokalne `0.3.2-dev.3` ukończyło instalację Hyprlanda 0.57.2 z kreatora urucho
 | Xfce | `0.3.2-dev.7`, oficjalny Minimal, instalacja na pustym VDI z kreatora. W dwóch rozruchach bez ISO i dysku roboczego potwierdzono LightDM, Xfwm na X11, polkit, blokadę z PAM, portal GTK, Ethernet i odtwarzanie przez PipeWire. Próba dotyczy VirtualBox 7.2.22, systemd, UEFI, ext4 i VMSVGA bez 3D. | Sprawdzić instalację z LiveGUI, OpenRC, inne układy graficzne i sprzęt fizyczny. [Procedura i wynik](kreator-instalacja.md#xfce-na-minimal) |
 | LXQt | [Świeża instalacja z Minimal](kwalifikacja-0.3.md#lxqt-240-i-supere) w `dev.28` na 1 vCPU. Super+E uruchamia PCManFM-Qt na nowym koncie i po restarcie. Dwa rozruchy z VDI, trzy logowania przez SDDM, portale, polkit, aplet sieciowy, dźwięk, blokada i zachowanie danych. | Zawieszenie live przy weryfikacji na 2 vCPU w [poprzedniej próbie](kwalifikacja-0.3.md#lxqt-240-14-grudnia-2026), start od pustego cache, skalowanie Qt, nowszy XScreenSaver i rzeczywisty sprzęt. |
 | Cinnamon | [Próba 6.6.9 z Minimal](kwalifikacja-0.3.md#cinnamon-669) w `dev.27`. Po weryfikacji przygotowanego archiwum trzy rozruchy z VDI, cztery logowania przez LightDM do X11, Nemo, blokada, polkit, portal GTK, sieć i dźwięk. | Wyjaśnić około 90 s oczekiwania na zamknięcie sesji po `systemctl reboot`. Restart z okna Cinnamon przebiegł prawidłowo. Powtórzyć instalację bez przerwy od pustego cache. |
-| MATE | [Świeża instalacja MATE 1.28.0 z Minimal](kwalifikacja-0.3.md#mate-1280) w `dev.30`. Dwa rozruchy, trzy logowania LightDM, Marco, panel, Caja, Ethernet, dźwięk, portal GTK, polkit i blokada ekranu. Po dodaniu ustawień `dev.31` kolejny rozruch potwierdził poprawę kontrastu terminala. | Świeża instalacja `dev.31`, powtarzalność wykrywania dysku po kexec, pusty cache i sprzęt fizyczny. |
+| MATE | [Świeża instalacja MATE 1.28.0 z Minimal](kwalifikacja-0.3.md#mate-1280) w `dev.30`. Dwa rozruchy, trzy logowania LightDM, Marco, panel, Caja, Ethernet, dźwięk, portal GTK, polkit i blokada ekranu. Po dodaniu ustawień `dev.31` kolejny rozruch potwierdził poprawę kontrastu terminala. | Świeża instalacja `dev.32`, wykrywanie dysku po kexec z poprawką oczekiwania na udev, pusty cache i sprzęt fizyczny. |
 | Sway | Resolver profilu 1.12-r2 przewidział 99 transakcji, w tym 89 binarnych. | Działające DRM i sesja, terminal, schowek, portal i klatki ekranu. |
 | i3 | Lokalny kandydat `0.3.2-dev.12` z i3 4.25.1 używa wspólnego LightDM, kont i Portage. Resolver pulpitu przewidział 137 transakcji, w tym 129 binarnych. Wariant Thunara pomija opcjonalną wtyczkę panelu Xfce. Przygotowanie sprawdza składnię konfiguracji przed zapisaniem materiałów. | Pełne przygotowanie, rozruch bez ISO, skróty, terminal, launcher, blokada i usługi. |
 
@@ -43,7 +43,17 @@ W chroot z tego stage3 sprawdzono dodanie `dhcpcd` 10.5.2 do runlevelu `default`
 
 Lokalny kod `0.3.2-dev.19` wiąże konsolowy OpenRC z własnym manifestem, przypiętym stage3, ustawieniami instalacji kernela i usługą dhcpcd. Wykonawca i bramka odrzucają niezgodność init ze stage3 i konfiguracją pakietów. Testy obejmują tworzenie konfiguracji OpenRC, wybór i walidację, a także rozdzielone ustawienia języka, regionu, strefy i układów `de`, `pl`, `us`. Pełna instalacja i rozruch z dysku są kryteriami kwalifikacji tego kandydata.
 
-Kreator pokazuje wszystkie kontrolery grafiki PCI, identyfikatory producenta i urządzenia oraz bieżący sterownik. Test modelu obejmuje układ z dwoma GPU, urządzenie bez sterownika i pominięcie kontrolera sieciowego. Przypisanie sterowników dla konfiguracji wieloukładowych i działanie na fizycznych GPU pozostają do sprawdzenia.
+Kreator pokazuje wszystkie kontrolery grafiki PCI, identyfikatory producenta i urządzenia oraz bieżący sterownik. Test modelu obejmuje układ z dwoma GPU, urządzenie bez sterownika i pominięcie kontrolera sieciowego. Od `dev.33` wykonawca dobiera otwarte sterowniki albo gałąź NVIDIA 580 lub 595. Działanie na fizycznych GPU pozostaje do sprawdzenia. [Sterowniki i sprzęt](sprzet.md)
+
+### Wycofane pakiety binarne
+
+Serwer binarny Gentoo przechowuje tylko nowsze kompilacje, a instalator używa przypiętego drzewa Portage. 27 grudnia 2026 z serwera zniknęły `nghttp2` 1.70.0 i `parted` 3.7. Każdy pulpit z automatycznym przygotowaniem zatrzymywał się wtedy przed zapisem na dysku, również w wydaniu publicznym `dev.28`.
+
+Od `dev.34` plik `data/reviewed-packages.json` zawiera wszystkie wersje, które wybiera przypięte drzewo, gdy żaden pakiet binarny nie jest dostępny. Portage kompiluje wersję z tej listy, jeśli podpisany pakiet zniknął. Inna wersja, podslot lub repozytorium nadal zatrzymuje przygotowanie. Źródła sprawdza Manifest z przypiętego drzewa.
+
+`tools/survey-packages.py KATALOG` rozwiązuje wszystkie profile w prawdziwym stage3 i porównuje je z bieżącym serwerem, bez instalowania pakietów. Opcja `--write` tworzy listę od nowa po zmianie przypięć. Kontrola działa co tydzień w GitHub Actions.
+
+Wraz z wiekiem przypięć rośnie liczba kompilacji. Cinnamon i GNOME mogą wymagać budowy WebKitGTK, co trwa wiele godzin. Regularne odświeżanie przypięć pozostaje warunkiem wydania 1.0.
 
 ## Kolejność prac
 

@@ -50,6 +50,10 @@ if [ "$mode" = --probe ]; then
         printf 'Domyślna trasa IPv4:\n'
         ip -4 route show default
     fi
+    if command -v python3 >/dev/null 2>&1 && [ -f "$base/tools/reference_hardware.py" ]; then
+        printf 'Dobór sterowników:\n'
+        PYTHONDONTWRITEBYTECODE=1 python3 "$base/tools/reference_hardware.py" || :
+    fi
     printf 'Dostępne narzędzia:\n'
     for command in curl wget gpg gpgv sha256sum tar ip lsblk setpriv python3 weston Xwayland; do
         if found=$(command -v "$command"); then printf '  %s\n' "$found"; fi

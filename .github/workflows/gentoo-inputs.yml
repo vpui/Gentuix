@@ -1,0 +1,33 @@
+name: Gentoo inputs
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check pinned builds on Gentoo mirrors
+        run: python3 tools/check-pins.py
+  plans:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Resolve every profile against today's binhost
+        run: |
+          sudo install -d -m 700 /mnt/gentuix-survey
+          sudo python3 tools/survey-packages.py /mnt/gentuix-survey

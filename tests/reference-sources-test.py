@@ -131,18 +131,38 @@ class ReferenceSourcesTests(unittest.TestCase):
             self.assertEqual(arguments[arguments.index("--max-filesize") + 1], str(SYSTEMD.size_bytes))
             verify.assert_called_once_with(path)
 
-    def test_refused_download_names_both_failed_mirrors_and_their_causes(self):
+    def test_refused_download_names_every_failed_mirror_and_its_cause(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / SYSTEMD.filename
             path.write_bytes(b"first attempt")
             verify = Mock()
-            failures = [subprocess.CalledProcessError(code, "curl") for code in (6, 60)]
+            failures = [subprocess.CalledProcessError(code, "curl") for code in (6, 60, 22)]
             with patch.object(sources, "run_fetch", side_effect=failures) as transfer:
-                with self.assertRaisesRegex(sources.Refusal, r"distfiles\.gentoo\.org: DNS .*distfiles-cdn\.gentoo\.org: .*certificate"):
+                with self.assertRaisesRegex(sources.Refusal, 
+                                            r"distfiles\.gentoo\.org: DNS .*distfiles-cdn\.gentoo\.org: .*certificate"
+                                            r".*gentoo\.osuosl\.org: The mirror did not serve"):
                     sources.fetch_file(path, SYSTEMD.directory, SYSTEMD.size_bytes, verify)
-            self.assertEqual(transfer.call_count, 2)
+            self.assertEqual(transfer.call_count, 3)
             verify.assert_not_called()
             self.assertFalse(path.exists())
+
+    def test_withdrawn_stage3_points_to_the_verified_local_cache(self):
+        withdrawn = subprocess.CalledProcessError(22, "curl")
+        with tempfile.TemporaryDirectory() as directory, patch.object(sources, "protected_path"), \
+             patch.object(sources, "run_fetch", side_effect=withdrawn):
+            with self.assertRaises(sources.Refusal) as refused:
+                sources.acquire(Path(directory), Mock())
+        message = str(refused.exception)
+        self.assertIn(f"reference-sources/{SYSTEMD.filename}.DIGESTS", message)
+        self.assertIn("same Gentoo build", message)
+
+    def test_network_failure_does_not_claim_that_the_stage3_was_withdrawn(self):
+        offline = subprocess.CalledProcessError(6, "curl")
+        with tempfile.TemporaryDirectory() as directory, patch.object(sources, "protected_path"), \
+             patch.object(sources, "run_fetch", side_effect=offline):
+            with self.assertRaisesRegex(sources.Refusal, "DNS") as refused:
+                sources.acquire(Path(directory), Mock())
+        self.assertNotIn("same Gentoo build", str(refused.exception))
 
     def test_acquisition_reports_the_stage_before_accessing_each_artifact(self):
         events = []

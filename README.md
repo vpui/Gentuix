@@ -37,6 +37,10 @@ make -j2 bundle source-bundle
 
 Binary and source archives are written to `dist/`. The graphical test requires Xvfb. Building the compact Minimal package also requires the verified Gentoo input described in its [build procedure](docs/minimal-compact.md).
 
+Local `0.3.2-dev.34` keeps working when Gentoo withdraws pinned binary packages. It builds the [reviewed versions](data/reviewed-packages.json) from source. The published `dev.28` can prepare only the profile without a desktop since the binhost changed in December 2026.
+
+Local `0.3.2-dev.33` adds Intel, AMD and NVIDIA driver profiles and an experimental installation path for physical UEFI machines. Dependency resolution has been checked. An installation on physical hardware is still pending. [Hardware guide, in Polish](docs/sprzet.md)
+
 ## Repository
 
 | Path | Contents |

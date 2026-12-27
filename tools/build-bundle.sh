@@ -30,7 +30,7 @@ case "$kind" in
         install -m 755 build/installer-fb-dynamic "$base/bin/installer-fb"
         install -m 755 build/installer-x11 build/installer-wizard "$base/bin/"
         install -m 644 docs/*.md docs/*.txt docs/*.png docs/livegui-020-szkic.json "$base/docs/"
-        install -m 644 data/wizard.css "$base/data/"
+        install -m 644 data/wizard.css data/reviewed-packages.json "$base/data/"
         install -m 644 data/profiles/*.ini "$base/data/profiles/"
         install -m 644 data/locales/*.ini "$base/data/locales/"
         install -m 644 data/bootstrap/gentoo-weekly.gpg data/bootstrap/livegui.iso.asc "$base/data/bootstrap/"
@@ -42,7 +42,7 @@ case "$kind" in
             tools/hyprland-live-probe.sh tools/livegui-smoke.sh tools/make-test-disc.py \
             tools/release-signature.sh build/minimal-kexec-probe tools/minimal-boot-probe.sh tools/minimal-boot-compact.sh \
             tools/minimal-inspect.sh tools/minimal-reference.py "$base/tools/"
-        install -m 644 tools/reference_storage.py tools/reference_wizard.py tools/reference_sources.py tools/reference_profiles.py tools/hyprland_session.py \
+        install -m 644 tools/reference_storage.py tools/reference_wizard.py tools/reference_sources.py tools/reference_profiles.py tools/reference_hardware.py tools/hyprland_session.py \
             tools/hyprland-share-picker.py tools/hyprland-audio-probe.py tools/hyprland-portal-probe.c "$base/tools/"
         if [ "$kind" = binary-minimal ]; then
             runtime=$3

@@ -57,6 +57,8 @@ bash gentoo-bootstrap.sh --minimal-console "$TARGET_BY_ID" "$WORKSPACE_UUID"
 
 W kreatorze wybierz **Bez pulpitu**, ustaw konto, wskaż cel i kliknij **Przygotuj instalację**. Wykonawca pobierze i uwierzytelni składniki, odtworzy przypięte drzewo Portage, rozwiąże pakiety i przygotuje system. Plan pojawi się po zakończeniu kontroli. Wymazywanie następuje dopiero po osobnej zgodzie związanej z planem.
 
+Gdy lustra usuną przypięty stage3, użyj zachowanej kopii. Jako root umieść archiwum `stage3-*.tar.xz` i jego `.DIGESTS` z tej samej kompilacji w katalogu `reference-sources` na roboczym ext4. Katalog musi należeć do roota i mieć tryb 0700. Wykonawca sprawdza podpis, rozmiar i SHA-512 tych plików tak samo jak po pobraniu.
+
 Wariant LiveGUI może uruchomić ten sam backend z `tools/install-reference.py serve --prepare-console`, ścieżką `--workspace`, identyfikatorem `--target` i `--wizard-uid`. Wybór przestrzeni roboczej nadal należy do administratora. Przy braku sieci zachowane i zweryfikowane wejścia można ponownie wykorzystać. Portage potrzebuje sieci, jeżeli wybranych pakietów brak w odpowiednim buforze. Log przygotowania zapisuje się w `reference-*/prepare.log` na roboczym ext4. Ścieżka dotychczasowego przygotowanego Hyprlanda nadal używa `--minimal-install`.
 
 ## KDE Plasma na Minimal

@@ -16,13 +16,14 @@ import sys
 import tarfile
 import tempfile
 
+from reference_hardware import HARDWARE_PROFILES, required_files
 from reference_profiles import (CONSOLE_PROFILE, I3_CONFIG_PATH, I3_SESSION_CONFIG, I3_SESSION_ENTRY, I3_SESSION_PATH,
                                 LXQT_OPENBOX_SHA256, LXQT_OPENBOX_STOCK, LXQT_OPENBOX_STOCK_SHA256,
                                 LXQT_OPENBOX_TEMPLATE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_NETWORK,
                                 OPENRC_CONSOLE_PROFILE, online_material,
                                 PIPEWIRE_BELL_ATOM, PIPEWIRE_BELL_DESKTOPS, PIPEWIRE_BELL_FILE,
                                 PIPEWIRE_BELL_PATCH_DIRS, PIPEWIRE_BELL_REVISION,
-                                PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET, PIPEWIRE_PACKAGE)
+                                PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET, PIPEWIRE_PACKAGE, session_variant)
 from reference_sources import (KERNEL_ARTIFACT, KERNEL_ARTIFACT_SHA512, REPO as REVISION, OPENRC_STAGE, SYSTEMD_STAGE,
                                Sources, acquire, repository_pin, verify_kernel, verify_repository, verify_stage)
 from reference_storage import Refusal, check_fixture, lock, mounts, protect_live, workspace_mount
@@ -38,11 +39,7 @@ DRACUT_ATOM = "=sys-kernel/dracut-112"
 INSTALLKERNEL_ATOM = "=sys-kernel/installkernel-68-r1"
 BOOT_PACKAGES = (GRUB_ATOM, DRACUT_ATOM, INSTALLKERNEL_ATOM, KERNEL_ATOM)
 REFERENCE_PACKAGES = (*BOOT_PACKAGES, "=app-admin/sudo-1.9.17_p2-r1")
-REVIEWED_EBUILDS = {
-    f"{KERNEL_ATOM[1:]}:{KERNEL_VERSION}::gentoo",
-    f"virtual/dist-kernel-{KERNEL_VERSION}:0/{KERNEL_VERSION}::gentoo",
-    "sec-keys/openpgp-keys-kernel-20250702::gentoo",
-}
+REVIEWED_PACKAGES = Path(__file__).resolve().parents[1] / "data/reviewed-packages.json"
 BINHOST = "https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64"
 PROFILE = CONSOLE_PROFILE
 WORKSPACE_MIN = 20 * 1024**3
@@ -77,7 +74,7 @@ def digest(path, algorithm="sha256"):
 
 
 def workspace_info(workspace):
-    require(os.geteuid() == 0 and os.uname().machine == "x86_64", "Use a root shell in an x86-64 VM.")
+    require(os.geteuid() == 0 and os.uname().machine == "x86_64", "Use a root shell on x86-64.")
     check_fixture()
     records = mounts()
     protect_live(records)
@@ -210,7 +207,18 @@ def seed_lxqt_openbox(root):
         stream.write(config)
 
 
-def configure_portage(work, desktop="none", *, init="systemd"):
+def compiler_jobs(processors, memory):
+    """Give each compiler process 2 GiB of RAM."""
+    return max(1, min(processors, memory // (2 * 1024**3)))
+
+
+def configure_hardware(etc, profile):
+    usefile(etc / "package.use/gentuix-hardware", profile.use)
+    usefile(etc / "package.license/gentuix-hardware",
+            "".join(f"{atom} {license}\n" for atom, license in profile.licenses.items()))
+
+
+def configure_portage(work, desktop="none", *, init="systemd", hardware=None):
     etc = work.root / "etc/portage"
     profile = etc / "make.profile"
     require(profile.is_symlink(), "Stage3 Portage profile is missing.")
@@ -225,12 +233,19 @@ def configure_portage(work, desktop="none", *, init="systemd"):
     usefile(etc / "binrepos.conf/gentoo.conf",
             f"[gentoo]\npriority = 1\nsync-uri = {BINHOST}\n"
             "location = /var/cache/binpkgs\nverify-signature = true\n")
+    jobs = compiler_jobs(len(os.sched_getaffinity(0)), os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
     with (etc / "make.conf").open("a", encoding="ascii") as conf:
         conf.write('\nACCEPT_LICENSE="-* @FREE"\nACCEPT_KEYWORDS="-* amd64"\n'
-                   'GRUB_PLATFORMS="efi-64 pc"\nMAKEOPTS="-j1"\nPKGDIR="/var/cache/binpkgs"\n'
+                   'GRUB_PLATFORMS="efi-64 pc"\n'
+                   f'MAKEOPTS="-j{jobs}"\n'
+                   'PKGDIR="/var/cache/binpkgs"\n'
                    'FEATURES="binpkg-request-signature"\n')
-        if reference:
+        if hardware:
+            conf.write(f'VIDEO_CARDS="{HARDWARE_PROFILES[hardware].video_cards}"\n')
+        elif reference:
             conf.write('VIDEO_CARDS="vmware"\n')
+    if hardware:
+        configure_hardware(etc, HARDWARE_PROFILES[hardware])
     if reference:
         usefile(etc / f"package.use/gentuix-{desktop}", reference.use)
     if desktop in PIPEWIRE_BELL_DESKTOPS:
@@ -252,9 +267,14 @@ def configure_portage(work, desktop="none", *, init="systemd"):
             f"{KERNEL_ATOM} -debug -generic-uki -secureboot -test verify-sig\n"
             "sys-kernel/dracut -asciidoctor -dracut-cpio -systemd\n"
             f"sys-kernel/installkernel dracut {installkernel_init} -efistub -grub -refind -systemd-boot -ugrd -uki -ukify\n")
-    usefile(work.root / "etc/dracut.conf.d/90-gentoo-installer-reference.conf",
-            'hostonly="no"\nhostonly_cmdline="no"\nearly_microcode="no"\n'
-            'fw_dir="/var/empty"\nadd_drivers+=" ahci ext4 "\n')
+    dracut = 'hostonly="no"\nhostonly_cmdline="no"\n'
+    if hardware:
+        # Storage controllers may need firmware. NVIDIA modules load later from the root filesystem.
+        dracut += ('early_microcode="yes"\nadd_drivers+=" ahci ext4 nvme "\n'
+                   'omit_drivers+=" nvidia nvidia_drm nvidia_modeset nvidia_uvm "\n')
+    else:
+        dracut += 'early_microcode="no"\nfw_dir="/var/empty"\nadd_drivers+=" ahci ext4 "\n'
+    usefile(work.root / "etc/dracut.conf.d/90-gentoo-installer-reference.conf", dracut)
 
 
 def installed_packages(root):
@@ -271,8 +291,16 @@ def installed_packages(root):
     return results
 
 
-def resolution_transactions(output, desktop="none"):
-    reference = ONLINE_DESKTOPS.get(desktop)
+def reviewed_packages(desktop, hardware=None):
+    """Return the versions selected by the pinned tree when no binary package exists."""
+    record = json.loads(REVIEWED_PACKAGES.read_text(encoding="ascii"))[desktop]
+    require(record["revision"] == repository_pin(desktop).revision,
+            "The reviewed package list belongs to another Gentoo tree.")
+    return {*record["packages"], *(record["hardware"].get(hardware, ()) if hardware else ())}
+
+
+def resolution_transactions(output, desktop="none", hardware=None):
+    reviewed = reviewed_packages(desktop, hardware)
     records = []
     seen = set()
     unreviewed = set()
@@ -288,9 +316,7 @@ def resolution_transactions(output, desktop="none"):
             key = selection, target[1].rstrip("/") if target else ""
             require(key not in seen, f"Duplicate Portage transaction: {selection}")
             seen.add(key)
-            allowed_source = (reference and repository == "gentoo"
-                              and cpv.split(":", 1)[0] in reference.source_atoms)
-            if method == "ebuild" and selection not in REVIEWED_EBUILDS and not allowed_source:
+            if method == "ebuild" and cpv not in reviewed:
                 unreviewed.add(selection)
             # Portage omits the remote marker and changes the download size
             # after --fetchonly. Keep the slot, build ID, USE and USE_EXPAND.
@@ -338,7 +364,7 @@ def reuse_binary_cache(work, previous_run):
     print(f"Seeded {used} binary cache files for Portage signature verification.", flush=True)
 
 
-def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="systemd", report):
+def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="systemd", hardware=None, report):
     root = work.root
     distfiles = root / "var/cache/distfiles"
     distfiles.mkdir(parents=True, exist_ok=True)
@@ -355,6 +381,8 @@ def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="sys
     atoms = (*REFERENCE_PACKAGES, *reference.packages) if reference else REFERENCE_PACKAGES
     if init == "openrc":
         atoms += (OPENRC_CONSOLE_NETWORK,)
+    if hardware:
+        atoms += HARDWARE_PROFILES[hardware].packages
     emerge = ("emerge", *EMERGE_ARGS)
     if desktop in PIPEWIRE_BELL_DESKTOPS:
         # Portage accepts package names or slots in --usepkg-exclude.
@@ -368,14 +396,14 @@ def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="sys
             work.chroot("getuto")
             online = work.chroot(*emerge, "--usepkg=y", "--getbinpkg=y",
                                  "--pretend", "--verbose", *atoms, capture=True)
-            expected = resolution_transactions(online, desktop)
+            expected = resolution_transactions(online, desktop, hardware)
             report("fetch_packages")
             work.chroot(*emerge, "--usepkg=y", "--getbinpkg=y", "--fetchonly",
                         *atoms)
             report("verify_packages")
             cached = work.chroot(*emerge, "--usepkg=y", "--getbinpkg=n",
                                  "--pretend", "--verbose", *atoms, offline=True, capture=True)
-            require(sorted(resolution_transactions(cached, desktop)) == sorted(expected),
+            require(sorted(resolution_transactions(cached, desktop, hardware)) == sorted(expected),
                     "The plan changed after fetching. Review the resolution logs before a new preparation.")
             report("merge_packages")
             work.chroot(*emerge, "--usepkg=y", "--getbinpkg=n", *atoms,
@@ -391,6 +419,9 @@ def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="sys
             resolv.chmod(0o644)
 
     resolution = package_resolution(root, baseline, repository_pin(desktop).revision)
+    if hardware:
+        missing = set(HARDWARE_PROFILES[hardware].packages) - {row["atom"] for row in resolution["packages"]}
+        require(not missing, "The driver packages were not merged: " + ", ".join(sorted(missing)))
     if desktop in PIPEWIRE_BELL_DESKTOPS:
         require(any(row["atom"] == PIPEWIRE_BELL_ATOM and row["source"] == "source"
                     for row in resolution["packages"]),
@@ -505,9 +536,10 @@ def arguments(argv):
     return args
 
 
-def build_prepared(workspace, sources, resources, report, *, binary_cache_from=None, desktop="none", init="systemd"):
-    name = online_material(desktop, init)
-    require(name is not None, "No automatic preparation is defined for this desktop and init.")
+def build_prepared(workspace, sources, resources, report, *, binary_cache_from=None, desktop="none", init="systemd",
+                   hardware=None):
+    name = online_material(desktop, init, hardware)
+    require(name is not None, "No automatic preparation is defined for this desktop, init and hardware.")
     report("unpack_sources")
     stage3 = verify_stage(sources.stage3, sources.digests, sources.keyring,
                           stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
@@ -524,12 +556,12 @@ def build_prepared(workspace, sources, resources, report, *, binary_cache_from=N
     repository.chmod(0o755)
     require(not any(repository.iterdir()), "Stage3 already contains an unpinned Portage repository.")
     work.unpack(sources.repo_archive, repository)
-    configure_portage(work, desktop, init=init)
+    configure_portage(work, desktop, init=init, hardware=hardware)
     if binary_cache_from is not None:
         reuse_binary_cache(work, binary_cache_from)
     report("resolve_packages")
     packages = prepare_packages(work, sources.kernel_artifact, installed_packages(work.root), desktop,
-                                init=init, report=report)
+                                init=init, hardware=hardware, report=report)
     boot = prepare_boot(work)
     if desktop == "lxqt":
         seed_lxqt_openbox(work.root)
@@ -538,7 +570,9 @@ def build_prepared(workspace, sources, resources, report, *, binary_cache_from=N
         usefile(work.root / I3_SESSION_PATH, I3_SESSION_ENTRY)
         work.chroot("i3", "-C", "-c", "/" + I3_CONFIG_PATH, offline=True)
     reference = ONLINE_DESKTOPS.get(desktop)
-    required = OPENRC_CONSOLE_FILES if init == "openrc" else reference.session_files if reference else ()
+    required = set(OPENRC_CONSOLE_FILES if init == "openrc" else reference.session_files if reference else ())
+    if hardware:
+        required |= required_files(hardware, KERNEL_RELEASE)
     if required:
         missing = sorted(path for path in required if not (work.root / path).exists())
         require(not missing, f"The prepared {desktop} session lacks: " + ", ".join(missing))
@@ -550,26 +584,28 @@ def build_prepared(workspace, sources, resources, report, *, binary_cache_from=N
               "journal": work.log.relative_to(workspace).as_posix(),
               "kernel_artifact": {"filename": KERNEL_ARTIFACT, "sha512": KERNEL_ARTIFACT_SHA512}}
     if reference:
-        result.update(desktop_profile=desktop, desktop_variant=reference.variant)
+        result.update(desktop_profile=desktop, desktop_variant=session_variant(desktop, hardware))
+    if hardware:
+        result.update(desktop_profile=desktop, hardware_profile=hardware)
     if init == "openrc":
         result["init"] = init
     publish(work, result, name)
 
 
-def require_new_manifest(workspace, desktop="none", *, init="systemd"):
-    name = online_material(desktop, init)
-    require(name is not None, "No automatic preparation is defined for this desktop and init.")
+def require_new_manifest(workspace, desktop="none", *, init="systemd", hardware=None):
+    name = online_material(desktop, init, hardware)
+    require(name is not None, "No automatic preparation is defined for this desktop, init and hardware.")
     output = workspace / name
     require(not output.exists() and not output.is_symlink(), f"Existing result must be moved first: {output}")
 
 
-def prepare_official(workspace, report, binary_cache_from=None, *, desktop="none", init="systemd"):
+def prepare_official(workspace, report, binary_cache_from=None, *, desktop="none", init="systemd", hardware=None):
     """Prepare an online reference while the caller owns the workspace lock."""
     workspace_info(workspace)
-    require_new_manifest(workspace, desktop, init=init)
+    require_new_manifest(workspace, desktop, init=init, hardware=hardware)
     sources = acquire(workspace, report, desktop, stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
     build_prepared(workspace, sources, workspace_info(workspace), report,
-                   binary_cache_from=binary_cache_from, desktop=desktop, init=init)
+                   binary_cache_from=binary_cache_from, desktop=desktop, init=init, hardware=hardware)
 
 
 def main(argv=None):

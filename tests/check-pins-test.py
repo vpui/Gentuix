@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 from contextlib import redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
@@ -15,7 +15,9 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 CHECK = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools/check-pins.py"))
 SOURCES = CHECK["reference_sources"]
-NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
+STAMP = SOURCES.SYSTEMD_STAGE.filename.split("-")[-1].split(".")[0]
+BUILT = datetime.strptime(STAMP, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+NOW = BUILT + timedelta(days=14)
 SIZES = {artifact.path: artifact.size for artifact in CHECK["pinned_artifacts"]()}
 
 
@@ -67,17 +69,17 @@ class CheckPinsTests(unittest.TestCase):
         self.assertIn("12 bytes", output)
 
     def test_available_but_aging_build_fails_before_gentoo_withdraws_it(self):
-        passed, output = self.check(now=datetime(2026, 12, 27, tzinfo=timezone.utc))
+        passed, output = self.check(now=BUILT + timedelta(days=34))
         self.assertFalse(passed)
         self.assertRegex(output, rf"AGING {SOURCES.SYSTEMD_STAGE.filename}.*34 days")
         self.assertNotIn("AGING " + SOURCES.KERNEL_ARTIFACT, output)
 
     def test_minimal_recipe_adds_its_livegui_image(self):
-        iso = "livegui-amd64-20261129T170102Z.iso"
+        iso = f"livegui-amd64-{STAMP}.iso"
         with tempfile.TemporaryDirectory() as directory:
             recipe = Path(directory) / "runtime.json"
             recipe.write_text(json.dumps({"iso": iso, "bytes": 4785143808}))
-            path = f"/releases/amd64/autobuilds/20261129T170102Z/{iso}"
+            path = f"/releases/amd64/autobuilds/{STAMP}/{iso}"
             self.assertTrue(self.check({(mirror, path): (200, 4785143808) for mirror in SOURCES.MIRRORS},
                                        recipe=recipe)[0])
             passed, output = self.check(self.everywhere(path, (404, None)), recipe=recipe)

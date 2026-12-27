@@ -294,9 +294,9 @@ def main():
     parser.add_argument("--distfiles", type=Path, required=True)
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
-    args.material = "prepared-reference.json"
     os.umask(0o077)
     prep = run_path(str(HERE / "prepare-reference.py"))
+    args.material = prep["online_material"]("none", "systemd")
     worker = run_path(str(HERE / "install-reference.py"))
     check_fixture()
     worker["check_desktop_fixture"]("hyprland")

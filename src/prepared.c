@@ -229,9 +229,9 @@ typedef struct {
 static const HardwarePolicy hardware_policies[] = {
     {"open", "@FREE linux-fw-redistributable intel-ucode", NULL},
     {"nvidia-580", "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025",
-     "=x11-drivers/nvidia-drivers-580.196.07"},
+     "=x11-drivers/nvidia-drivers-580.196.11"},
     {"nvidia-595", "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025",
-     "=x11-drivers/nvidia-drivers-595.112.07-r2"},
+     "=x11-drivers/nvidia-drivers-595.112.13"},
 };
 
 static const HardwarePolicy *hardware_policy(struct json_object *configuration)
@@ -518,7 +518,7 @@ static gboolean read_hyprland_exceptions(struct json_object *exceptions, GHashTa
 static gboolean closure_ready(struct json_object *configuration, struct json_object *resolution,
                               const PreparedFacts *facts, GError **error)
 {
-    const char *const fields[] = {"repository_revision", "manifest_sha256", "exceptions", "packages", "patches",
+    const char *const fields[] = {"repository_revision", "manifest_sha256", "exceptions", "packages",
                                   "overlay_revision", "overlay_sha256", NULL};
     const char *revision = string_member(resolution, "repository_revision");
     const char *manifest = string_member(resolution, "manifest_sha256");
@@ -536,7 +536,6 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     gboolean openrc = member_is(configuration, "init", "openrc");
     gboolean lightdm_x11 = xfce || mate || cinnamon || i3;
     gboolean online_desktop = plasma || gnome || lxqt || lightdm_x11;
-    gboolean requires_pipewire_bell_patch = plasma || lxqt;
     const HardwarePolicy *hardware = hardware_policy(configuration);
     g_autoptr(GHashTable) accepted = g_hash_table_new(g_str_hash, g_str_equal);
 
@@ -563,26 +562,12 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
                json_object_object_get_ex(resolution, "overlay_sha256", NULL)) {
         return reject(error, PREPARED_POLICY, "This reference does not allow package exceptions or overlays.");
     }
-    if (requires_pipewire_bell_patch) {
-        const char *const patch_fields[] = {"atom", "revision", "sha256", NULL};
-        struct json_object *patches = member(resolution, "patches");
-        struct json_object *patch = json_object_is_type(patches, json_type_array) &&
-                                    json_object_array_length(patches) == 1 ?
-                                    json_object_array_get_idx(patches, 0) : NULL;
-        if (!fields_allowed(patch, patch_fields) ||
-            !member_is(patch, "atom", "=media-video/pipewire-1.6.9") ||
-            !member_is(patch, "revision", "dc117ab7ea0711334b5fe4c3f7db409b3a962985") ||
-            !member_is(patch, "sha256", "47716e4142d428106f3cef4f3b4641a51dd71b2bd9ca21dd5882c0566968c0f3"))
-            return reject(error, PREPARED_POLICY, "This desktop requires the reviewed PipeWire X11 logout patch.");
-    } else if (json_object_object_get_ex(resolution, "patches", NULL)) {
-        return reject(error, PREPARED_POLICY, "This reference does not declare any package patches.");
-    }
     if (openrc) {
         g_hash_table_add(accepted, "=net-misc/dhcpcd-10.5.2");
         g_hash_table_add(accepted, "=sys-kernel/installkernel-68-r1");
     }
     if (hardware) {
-        g_hash_table_add(accepted, "=sys-firmware/intel-microcode-20260925_p20260925");
+        g_hash_table_add(accepted, "=sys-firmware/intel-microcode-20261110_p20261111");
         g_hash_table_add(accepted, "=sys-firmware/sof-firmware-2026.09.2");
         g_hash_table_add(accepted, "=sys-kernel/linux-firmware-20261019");
         if (hardware->driver)
@@ -593,25 +578,25 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
             "=gui-apps/sddm-0.21.0_p20260819-r1", "=kde-apps/dolphin-26.08.3", "=kde-plasma/kscreenlocker-6.7.6",
             "=kde-plasma/kwin-6.7.6-r1", "=kde-plasma/plasma-meta-6.7.6", "=kde-plasma/plasma-workspace-6.7.6-r1",
             "=kde-plasma/polkit-kde-agent-6.7.6", "=kde-plasma/xdg-desktop-portal-kde-6.7.6",
-            "=media-video/pipewire-1.6.9", "=media-video/wireplumber-0.5.18",
+            "=media-video/pipewire-1.6.12", "=media-video/wireplumber-0.5.21",
         };
         for (guint i = 0; i < G_N_ELEMENTS(plasma_packages); ++i)
             g_hash_table_add(accepted, (gpointer)plasma_packages[i]);
     }
     if (gnome) {
         const char *const gnome_packages[] = {
-            "=gnome-base/gdm-50.3-r2", "=gnome-base/gnome-48.0", "=gnome-base/gnome-session-50.1",
-            "=gnome-base/gnome-shell-50.6", "=gnome-base/nautilus-49.6-r2", "=media-video/pipewire-1.6.9",
-            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gnome-50.0", "=x11-wm/mutter-50.6",
+            "=gnome-base/gdm-50.3-r2", "=gnome-base/gnome-50.5", "=gnome-base/gnome-session-50.1",
+            "=gnome-base/gnome-shell-50.6", "=gnome-base/nautilus-50.4-r1", "=media-video/pipewire-1.6.12",
+            "=media-video/wireplumber-0.5.21", "=sys-apps/xdg-desktop-portal-gnome-50.0", "=x11-wm/mutter-50.6",
         };
         for (guint i = 0; i < G_N_ELEMENTS(gnome_packages); ++i)
             g_hash_table_add(accepted, (gpointer)gnome_packages[i]);
     }
     if (xfce) {
         const char *const xfce_packages[] = {
-            "=gnome-extra/polkit-gnome-0.105-r2", "=media-video/pipewire-1.6.9", "=media-video/wireplumber-0.5.18",
+            "=gnome-extra/polkit-gnome-0.105-r3", "=media-video/pipewire-1.6.12", "=media-video/wireplumber-0.5.21",
             "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26", "=x11-misc/lightdm-1.32.0-r5",
-            "=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "=xfce-base/xfce4-meta-4.20", "=xfce-base/xfce4-session-4.20.4",
+            "=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "=xfce-base/xfce4-meta-4.20", "=xfce-base/xfce4-session-4.20.4-r1",
             "=xfce-base/xfwm4-4.20.0", "=xfce-extra/xfce4-screensaver-4.20.2",
         };
         for (guint i = 0; i < G_N_ELEMENTS(xfce_packages); ++i)
@@ -621,8 +606,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         const char *const lxqt_packages[] = {
             "=lxqt-base/lxqt-panel-2.4.1-r2", "=gnome-extra/nm-applet-1.36.0",
             "=gui-apps/sddm-0.21.0_p20260819-r1", "=gui-libs/xdg-desktop-portal-lxqt-1.4.0", "=lxqt-base/lxqt-meta-2.4.0",
-            "=lxqt-base/lxqt-policykit-2.4.0", "=lxqt-base/lxqt-session-2.4.0", "=media-video/pipewire-1.6.9",
-            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
+            "=lxqt-base/lxqt-policykit-2.4.0", "=lxqt-base/lxqt-session-2.4.0", "=media-video/pipewire-1.6.12",
+            "=media-video/wireplumber-0.5.21", "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
             "=x11-misc/pcmanfm-qt-2.4.1", "=x11-misc/xscreensaver-6.12-r2", "=x11-terms/qterminal-2.4.0",
             "=x11-wm/openbox-3.6.1-r11",
         };
@@ -634,10 +619,10 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
             "=gnome-extra/nm-applet-1.36.0",
             "=mate-base/caja-1.28.0-r3", "=mate-base/mate-1.28.0", "=mate-base/mate-panel-1.28.7",
             "=mate-base/mate-session-manager-1.28.0-r1",
-            "=mate-extra/mate-polkit-1.28.1-r2", "=mate-extra/mate-screensaver-1.28.0", "=media-video/pipewire-1.6.9",
-            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
+            "=mate-extra/mate-polkit-1.28.1-r2", "=mate-extra/mate-screensaver-1.28.0", "=media-video/pipewire-1.6.12",
+            "=media-video/wireplumber-0.5.21", "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
             "=x11-misc/lightdm-1.32.0-r5", "=x11-misc/lightdm-gtk-greeter-2.0.9-r1",
-            "=x11-terms/mate-terminal-1.28.1", "=x11-wm/marco-1.28.1-r2",
+            "=x11-terms/mate-terminal-1.28.1", "=x11-wm/marco-1.28.1-r3",
         };
         for (guint i = 0; i < G_N_ELEMENTS(mate_packages); ++i)
             g_hash_table_add(accepted, (gpointer)mate_packages[i]);
@@ -645,8 +630,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     if (cinnamon) {
         const char *const cinnamon_packages[] = {
             "=gnome-extra/cinnamon-6.6.9", "=gnome-extra/cinnamon-screensaver-6.6.1",
-            "=gnome-extra/cinnamon-session-6.6.4", "=gnome-extra/nemo-6.6.4", "=media-video/pipewire-1.6.9",
-            "=media-video/wireplumber-0.5.18", "=sys-apps/xdg-desktop-portal-gtk-1.15.3",
+            "=gnome-extra/cinnamon-session-6.6.4", "=gnome-extra/nemo-6.6.4", "=media-video/pipewire-1.6.12",
+            "=media-video/wireplumber-0.5.21", "=sys-apps/xdg-desktop-portal-gtk-1.15.3",
             "=sys-apps/xdg-desktop-portal-xapp-1.1.3", "=x11-base/xorg-server-21.1.26",
             "=x11-misc/lightdm-1.32.0-r5", "=x11-misc/lightdm-gtk-greeter-2.0.9-r1",
             "=x11-terms/gnome-terminal-3.58.0", "=x11-wm/muffin-6.6.3",
@@ -656,8 +641,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     }
     if (i3) {
         const char *const i3_packages[] = {
-            "=gnome-extra/nm-applet-1.36.0", "=gnome-extra/polkit-gnome-0.105-r2",
-            "=media-video/pipewire-1.6.9", "=media-video/wireplumber-0.5.18",
+            "=gnome-extra/nm-applet-1.36.0", "=gnome-extra/polkit-gnome-0.105-r3",
+            "=media-video/pipewire-1.6.12", "=media-video/wireplumber-0.5.21",
             "=sys-apps/xdg-desktop-portal-gtk-1.15.3", "=x11-base/xorg-server-21.1.26",
             "=x11-misc/dmenu-5.4", "=x11-misc/i3lock-2.16", "=x11-misc/i3status-2.15",
             "=x11-misc/lightdm-1.32.0-r5", "=x11-misc/lightdm-gtk-greeter-2.0.9-r1",
@@ -734,7 +719,7 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         if (lightdm_x11 && g_str_equal(atom, "=x11-misc/lightdm-1.32.0-r5") &&
             (!use_has_flag(use, "X") || !use_has_flag(use, "non-root") || !use_has_flag(use, "systemd")))
             return reject(error, PREPARED_POLICY, "LightDM lacks the required X11, unprivileged greeter or systemd support.");
-        if (xfce && g_str_equal(atom, "=xfce-base/xfce4-session-4.20.4") &&
+        if (xfce && g_str_equal(atom, "=xfce-base/xfce4-session-4.20.4-r1") &&
             (!use_has_flag(use, "X") || !use_has_flag(use, "policykit") || !use_has_flag(use, "xscreensaver")))
             return reject(error, PREPARED_POLICY, "The Xfce session lacks X11, polkit or screen locking support.");
         if (xfce && g_str_equal(atom, "=xfce-extra/xfce4-screensaver-4.20.2") &&
@@ -772,12 +757,11 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
             return reject(error, PREPARED_POLICY, "Thunar must use the i3 preset without the Xfce panel plugin.");
         if ((lightdm_x11 || lxqt) && g_str_equal(atom, "=sys-apps/xdg-desktop-portal-gtk-1.15.3") && !use_has_flag(use, "X"))
             return reject(error, PREPARED_POLICY, "The GTK portal lacks the planned X11 support.");
-        if (online_desktop && g_str_equal(atom, "=media-video/pipewire-1.6.9") &&
+        if (online_desktop && g_str_equal(atom, "=media-video/pipewire-1.6.12") &&
             (!use_has_flag(use, "systemd") || !use_has_flag(use, "sound-server")))
             return reject(error, PREPARED_POLICY, "PipeWire lacks the planned systemd sound server support.");
-        if (requires_pipewire_bell_patch && g_str_equal(atom, "=media-video/pipewire-1.6.9") &&
-            (!g_str_equal(source, "source") || !use_has_flag(use, "X")))
-            return reject(error, PREPARED_POLICY, "This desktop requires the patched PipeWire build with X11 support.");
+        if ((plasma || lxqt) && g_str_equal(atom, "=media-video/pipewire-1.6.12") && !use_has_flag(use, "X"))
+            return reject(error, PREPARED_POLICY, "This desktop requires PipeWire with X11 support.");
         g_hash_table_remove(accepted, atom);
 
         g_autofree char *row = g_strdup_printf("%s\t%s\t%s\n", atom, source, use);

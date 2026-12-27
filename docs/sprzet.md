@@ -9,10 +9,10 @@ Kreator ma na ekranie **Sprzęt** ustawienie **Sterowniki grafiki**.
 | Wybór | Układy | Pakiety |
 | --- | --- | --- |
 | Automatycznie, otwarte (`open`) | Intel, AMD i NVIDIA przez nouveau | Mesa z obrazu stage3, sterowniki Xorg, `linux-firmware`, mikrokod Intel, SOF dla dźwięku |
-| NVIDIA, własnościowy (`nvidia-595`) | Turing i nowsze, od GTX 16 i RTX 20 | Jak wyżej oraz `nvidia-drivers-595.112.07-r2` |
-| NVIDIA, własnościowy (`nvidia-580`) | Maxwell, Pascal i Volta, m.in. GTX 750, 900 i 10 | Jak wyżej oraz `nvidia-drivers-580.196.07` |
+| NVIDIA, własnościowy (`nvidia-595`) | Turing i nowsze, od GTX 16 i RTX 20 | Jak wyżej oraz `nvidia-drivers-595.112.13` |
+| NVIDIA, własnościowy (`nvidia-580`) | Maxwell, Pascal i Volta, m.in. GTX 750, 900 i 10 | Jak wyżej oraz `nvidia-drivers-580.196.11` |
 
-Wykonawca sam wybiera gałąź 580 lub 595 na podstawie identyfikatora PCI. Korzysta z listy producenta dołączonej do sterownika 595.112.07: 162 identyfikatory należą do gałęzi 580, a 293 do 595. Lista jest w `data/nvidia-devices.json`. Układ hybrydowy Intel lub AMD z NVIDIA jest dozwolony. Wykonawca odmawia w trzech przypadkach:
+Wykonawca sam wybiera gałąź 580 lub 595 na podstawie identyfikatora PCI. Korzysta z listy producenta dołączonej do sterownika 595.112.13: 162 identyfikatory należą do gałęzi 580, a 293 do 595. Lista jest w `data/nvidia-devices.json`. Układ hybrydowy Intel lub AMD z NVIDIA jest dozwolony. Wykonawca odmawia w trzech przypadkach:
 
 - karta jest starsza niż Maxwell,
 - karty nie ma na liście, na przykład jest nowsza niż sterownik. Pakiet NVIDIA blokuje nouveau, więc taki komputer zostałby bez obrazu,

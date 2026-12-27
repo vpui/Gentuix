@@ -36,8 +36,6 @@ WORKER_DATA = (Path("data/nvidia-devices.json"),)
 PREPARATION_DATA = (
     Path("data/bootstrap/gentoo-weekly.gpg"),
     Path("data/reviewed-packages.json"),
-    Path("data/patches/pipewire/x11-bell-idempotent.patch"),
-    Path("data/patches/pipewire/COPYING"),
 )
 
 

@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 import lzma
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -33,8 +34,6 @@ class MinimalRuntimeTests(unittest.TestCase):
             shutil.copyfile(repository / "VERSION", package / "VERSION")
             shutil.copyfile(repository / "tools/prepare-reference.py", tools / "prepare-reference.py")
             keyring = Path("data/bootstrap/gentoo-weekly.gpg")
-            patch_file = Path("data/patches/pipewire/x11-bell-idempotent.patch")
-            patch_license = patch_file.with_name("COPYING")
             for path in assemble.WORKER_DATA + assemble.PREPARATION_DATA:
                 (package / path.parent).mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(repository / path, package / path)
@@ -44,8 +43,6 @@ class MinimalRuntimeTests(unittest.TestCase):
             staged = root / assemble.STAGE / "gui/reference/tools"
             self.assertTrue((staged / "prepare-reference.py").is_file())
             self.assertEqual((staged.parent / keyring).read_bytes(), (repository / keyring).read_bytes())
-            self.assertEqual((staged.parent / patch_file).read_bytes(), (repository / patch_file).read_bytes())
-            self.assertEqual((staged.parent / patch_license).read_bytes(), (repository / patch_license).read_bytes())
             for branch in (None, "nvidia-595"):
                 review = [sys.executable, "-EsB", "-c",
                           "import runpy; assert runpy.run_path('prepare-reference.py')"
@@ -60,6 +57,17 @@ class MinimalRuntimeTests(unittest.TestCase):
             result = subprocess.run(check, cwd=staged, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("The Hyprland session adapter is incomplete or invalid", result.stderr)
+
+    def test_bootstrap_and_kexec_accept_the_same_official_images(self):
+        tools = Path(__file__).resolve().parents[1] / "tools"
+        launcher = (tools / "bootstrap.sh").read_text(encoding="utf-8")
+        accepted = re.search(r'case "\$\(uname -r\)" in\n\s+([0-9.|]+)\) ;;', launcher)[1].split("|")
+        probe = (tools / "minimal-kexec-probe.c").read_text(encoding="utf-8")
+        labels = dict(re.findall(r'release, "([0-9.]+)"\) == 0\)\n\s+return "Gentoo-amd64-([0-9]{8})"', probe))
+        self.assertEqual(set(accepted), set(labels))
+        self.assertEqual(labels["6.18.68"], "20261220")
+        for date in labels.values():
+            self.assertIn(date, launcher)
 
     def test_reference_refuses_a_kernel_without_a_working_efi_filesystem(self):
         script = Path(__file__).resolve().parents[1] / "tools/minimal-reference.py"

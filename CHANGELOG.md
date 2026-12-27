@@ -2,6 +2,11 @@
 
 ## Development
 
+- Local `0.3.2-dev.36` moves every profile to the stage3 of 20 December 2026 and to one Gentoo tree, `f5a036f` of 27 December. The kernel is 6.18.68, GNOME 50.5, NVIDIA 580.196.11 and 595.112.13, and Intel microcode 20261110. Source builds for Plasma in a virtual machine drop from 106 to 12, and GNOME no longer builds WebKitGTK.
+- The Minimal graphics recipe uses the official LiveGUI of 20 December 2026. The bootstrap and kexec helper also accept Minimal `20261220` with kernel 6.18.68. In QEMU that image assembled the runtime from a LiveGUI disc in the second optical drive and switched kernels without a network. The graphical wizard still needs a VirtualBox trial, because `vmwgfx` rejects the QEMU display adapter.
+- PipeWire 1.6.12 contains the X11 logout fix, so Plasma and LXQt use the signed binary instead of a patched build.
+- Prepared systems now carry the tree revision in their file name. Systems prepared by earlier versions stay in the workspace and are not reused. Hyprland material needs a new preparation on this tree, which has not been tested.
+- `tools/survey-packages.py --write` reviews the source and binary plans together, because an alternative dependency can differ between them. A refused plan prints Portage's explanation.
 - Prepared complete Gentoo systems with Xfce for the open driver profile and the NVIDIA 580 branch. The open profile, used for Intel graphics, booted from an emulated NVMe disk and loaded the Intel graphics, Wi-Fi, Bluetooth and sound modules. No physical Intel or NVIDIA device has been tested. [Results](docs/sprzet.md#profil-intel-i-gałąź-nvidia-580)
 - Local `0.3.2-dev.35` selects the NVIDIA branch from the device list published by NVIDIA. A card missing from that list, such as one newer than the driver, is refused for the proprietary driver and keeps the open one. Earlier builds gave it the 595 driver, which blocks nouveau and would have left the computer without a display.
 - Local `0.3.2-dev.35` copies the reviewed package list into the Minimal runtime. The dev.34 Minimal package lacked it, so preparation from Minimal stopped before any disk change.

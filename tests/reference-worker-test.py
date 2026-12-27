@@ -328,9 +328,9 @@ class ReferenceWorkerTests(unittest.TestCase):
         self.assertIn('ACCEPT_LICENSE="-* @FREE"', files["etc/portage/make.conf"])
         self.assertEqual(files["etc/portage/package.license/gentuix-hardware"],
                          "=sys-kernel/linux-firmware-20261019 linux-fw-redistributable\n"
-                         "=sys-firmware/intel-microcode-20260925_p20260925 intel-ucode\n"
-                         "=x11-drivers/nvidia-drivers-595.112.07-r2 NVIDIA-2025\n")
-        self.assertIn("nvidia-drivers-595.112.07-r2 X dist-kernel modules", files["etc/portage/package.use/gentuix-hardware"])
+                         "=sys-firmware/intel-microcode-20261110_p20261111 intel-ucode\n"
+                         "=x11-drivers/nvidia-drivers-595.112.13 NVIDIA-2025\n")
+        self.assertIn("nvidia-drivers-595.112.13 X dist-kernel modules", files["etc/portage/package.use/gentuix-hardware"])
         dracut = files["etc/dracut.conf.d/90-gentoo-installer-reference.conf"]
         self.assertIn('early_microcode="yes"', dracut)
         self.assertNotIn("fw_dir", dracut)
@@ -345,10 +345,10 @@ class ReferenceWorkerTests(unittest.TestCase):
     def test_driver_sources_are_allowed_only_for_their_hardware_profile(self):
         module = run_path(str(TOOLS / "prepare-reference.py"))
         read = module["resolution_transactions"]
-        row = "[ebuild  N     ] x11-drivers/nvidia-drivers-595.112.07-r2:0/595::gentoo USE=\"dist-kernel\" 42 KiB\n"
+        row = "[ebuild  N     ] x11-drivers/nvidia-drivers-595.112.13:0/595::gentoo USE=\"dist-kernel\" 42 KiB\n"
         self.assertEqual(len(read(row, "xfce", "nvidia-595")), 1)
         for hardware, line in ((None, row), ("open", row), ("nvidia-580", row),
-                               ("nvidia-595", row.replace("-r2:", "-r3:"))):
+                               ("nvidia-595", row.replace(".13:", ".14:"))):
             with self.subTest(hardware=hardware), self.assertRaises(module["PreparationError"]):
                 read(line, "xfce", hardware)
 
@@ -676,9 +676,9 @@ class ReferenceWorkerTests(unittest.TestCase):
         template = worker["LXQT_OPENBOX_TEMPLATE"]
         boot = {"kernel": "boot/test", "initramfs": "boot/initramfs-test", "loader": "grub-efi"}
         for files in ({}, {template: "0" * 64}):
-            def inspect(archive, measured, patch_paths):
+            def inspect(archive, measured):
                 self.assertIn(template, measured)
-                return set(patch_paths), {worker["PIPEWIRE_BELL_TARGET"]: worker["PIPEWIRE_BELL_SHA256"], **files}
+                return set(), files
 
             with self.subTest(files=files), patch.dict(check.__globals__, inspect_system_tree=inspect):
                 with self.assertRaisesRegex(Refusal, "LXQt Openbox template"):
@@ -705,41 +705,18 @@ class ReferenceWorkerTests(unittest.TestCase):
         with self.assertRaises(worker["Refusal"]):
             worker["desktop_configuration"]({**desktop, "desktop_variant": "sddm-wayland-vmsvga"})
 
-    def test_preparation_stages_the_pinned_pipewire_patch(self):
-        preparer = run_path(str(TOOLS / "prepare-reference.py"))
-        for desktop in ("plasma", "lxqt"):
-            with self.subTest(desktop=desktop), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                etc = root / "etc/portage"
-                etc.mkdir(parents=True)
-                (etc / "make.conf").touch()
-                (etc / "make.profile").symlink_to("/old/profile")
-                profile = preparer["ONLINE_DESKTOPS"][desktop].portage_profile
-                (root / "var/db/repos/gentoo/profiles" / profile).mkdir(parents=True)
-                previous = os.umask(0o077)
-                try:
-                    preparer["configure_portage"](SimpleNamespace(root=root), desktop)
-                finally:
-                    os.umask(previous)
-                patch = root / preparer["PIPEWIRE_BELL_TARGET"]
-                self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), preparer["PIPEWIRE_BELL_SHA256"])
-                self.assertEqual(stat.S_IMODE(patch.stat().st_mode), 0o644)
-                for relative in preparer["PIPEWIRE_BELL_PATCH_DIRS"]:
-                    self.assertEqual(stat.S_IMODE((root / relative).stat().st_mode), 0o755)
-                self.assertNotEqual(preparer["online_material"](desktop, "systemd"), f"prepared-{desktop}-dc117ab7.json")
-
     def test_withdrawn_binaries_are_built_from_the_reviewed_versions(self):
         """The binhost drops old builds every week. The pinned tree still defines each version."""
         module = run_path(str(TOOLS / "prepare-reference.py"))
         read = module["resolution_transactions"]
         for desktop, package, other in (
-            ("xfce", "sys-block/parted-3.7", "sys-block/parted-3.8"),
-            ("i3", "net-libs/nghttp2-1.70.0:0/1.14", "net-libs/nghttp2-1.70.0:0/1.15"),
+            ("xfce", "sys-block/parted-3.8", "sys-block/parted-3.7"),
+            ("i3", "net-libs/nghttp2-1.72.0:0/1.14", "net-libs/nghttp2-1.72.0:0/1.15"),
             ("lxqt", "x11-libs/libfm-qt-2.4.0:0/17", "x11-libs/libfm-qt-2.4.0-r1:0/17"),
-            ("mate", "app-cdr/brasero-3.12.4:0/3.1", "app-cdr/brasero-3.12.5:0/3.1"),
+            ("mate", "app-cdr/brasero-3.12.4-r1:0/3.1", "app-cdr/brasero-3.12.4:0/3.1"),
             ("cinnamon", "net-libs/webkit-gtk-2.54.3-r410:4.1/0", "net-libs/webkit-gtk-2.54.3-r411:4.1/0"),
-            ("gnome", "media-video/ffmpeg-8.1.3-r1:0/60.62.62", "media-video/ffmpeg-8.1.4:0/60.62.62"),
-            ("plasma", "kde-frameworks/ki18n-6.31.0:6/6.31", "kde-frameworks/ki18n-6.31.0-r1:6/6.31"),
+            ("gnome", "media-video/ffmpeg-8.1.4:0/60.62.62", "media-video/ffmpeg-8.1.3-r1:0/60.62.62"),
+            ("plasma", "kde-frameworks/ki18n-6.32.0-r1:6/6.32", "kde-frameworks/ki18n-6.32.0:6/6.32"),
             ("none", "sys-boot/grub-2.14-r5:2/2.14-r5", "sys-boot/grub-2.14-r6:2/2.14-r6"),
         ):
             row = f'[ebuild  N     ] {package}::gentoo USE="-test" 42 KiB\n'
@@ -749,8 +726,8 @@ class ReferenceWorkerTests(unittest.TestCase):
                     read(row.replace(package, other), desktop)
                 with self.assertRaisesRegex(module["PreparationError"], "Unexpected Portage origin"):
                     read(row.replace("::gentoo", "::overlay"), desktop)
-        for desktop, package in (("none", "sys-block/parted-3.7"), ("xfce", "kde-plasma/kwin-6.7.6-r1:6"),
-                                 ("lxqt", "dev-python/fastjsonschema-2.22.2")):
+        for desktop, package in (("none", "sys-block/parted-3.8"), ("xfce", "kde-plasma/kwin-6.7.6-r1:6"),
+                                 ("lxqt", "dev-python/fastjsonschema-2.22.3")):
             with self.subTest(foreign=desktop), self.assertRaises(module["PreparationError"]):
                 read(f"[ebuild  N     ] {package}::gentoo 0 KiB\n", desktop)
 
@@ -848,10 +825,6 @@ class ReferenceWorkerTests(unittest.TestCase):
             with archive.open("rb") as stream:
                 worker["checked_boot"](stream, boot, {"packages": [{"atom": "=cat/pkg-1::gentoo"}]})
                 self.assertEqual(stream.tell(), 0)
-                for desktop in ("plasma", "lxqt"):
-                    with self.subTest(desktop=desktop), self.assertRaisesRegex(
-                            worker["Refusal"], "lacks the pinned PipeWire logout fix"):
-                        worker["checked_boot"](stream, boot, {"packages": [{"atom": "=cat/pkg-1::gentoo"}]}, desktop)
                 with self.assertRaisesRegex(worker["Refusal"], "does not match the archived Portage"):
                     worker["checked_boot"](stream, boot, {"packages": [{"atom": "=cat/pkg-2::gentoo"}]})
                 with self.assertRaisesRegex(worker["Refusal"], "initramfs does not match"):
@@ -923,36 +896,11 @@ class ReferenceWorkerTests(unittest.TestCase):
                     subprocess.run(["zstd", "-q", "-c"], stdin=raw, stdout=archive, check=True)
                     archive.seek(0)
                     if uid == 0 and mode == 0o600:
-                        _, sums = worker["inspect_system_tree"](archive, {template}, ())
+                        _, sums = worker["inspect_system_tree"](archive, {template})
                         self.assertEqual(sums[template], hashlib.sha256(b"").hexdigest())
                     else:
                         with self.assertRaisesRegex(Refusal, "private and root-owned"):
-                            worker["inspect_system_tree"](archive, {template}, ())
-
-    def test_plasma_rejects_an_archive_with_a_patch_portage_could_not_read(self):
-        worker = run_path(str(TOOLS / "install-reference.py"))
-        patch_path = worker["PIPEWIRE_BELL_TARGET"]
-        dirs = worker["PIPEWIRE_BELL_PATCH_DIRS"]
-        patch_bytes = (TOOLS.parent / "data/patches/pipewire" / Path(patch_path).name).read_bytes()
-        for dir_mode, file_mode in ((0o700, 0o644), (0o755, 0o600)):
-            with self.subTest(dir_mode=dir_mode, file_mode=file_mode), tempfile.TemporaryFile() as raw:
-                with tarfile.open(fileobj=raw, mode="w") as tree:
-                    for directory in dirs:
-                        entry = tarfile.TarInfo("./" + directory)
-                        entry.type = tarfile.DIRTYPE
-                        entry.mode = dir_mode
-                        tree.addfile(entry)
-                    entry = tarfile.TarInfo("./" + patch_path)
-                    entry.mode = file_mode
-                    entry.size = len(patch_bytes)
-                    tree.addfile(entry, io.BytesIO(patch_bytes))
-                raw.seek(0)
-                with tempfile.TemporaryFile() as archive:
-                    subprocess.run(["zstd", "-q", "-c"], stdin=raw, stdout=archive, check=True)
-                    archive.seek(0)
-                    with self.assertRaisesRegex(worker["Refusal"], "inaccessible to Portage"):
-                        worker["checked_boot"](archive, {"kernel": "boot/test", "initramfs": "boot/initramfs-test",
-                                                         "loader": "grub-efi"}, {}, "plasma")
+                            worker["inspect_system_tree"](archive, {template})
 
     def test_hyprland_compare_keeps_use_repository_and_binpkg_identity(self):
         transactions = run_path(str(TOOLS / "prepare-hyprland.py"))["transactions"]

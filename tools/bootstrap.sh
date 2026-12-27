@@ -58,8 +58,8 @@ else
     [[ -d /sys/firmware/efi && $(cat /sys/class/dmi/id/product_name 2>/dev/null) == VirtualBox ]] ||
         fail 'The available Minimal graphics runtime requires VirtualBox with UEFI.'
     case "$(uname -r)" in
-        6.18.57|6.18.65) ;;
-        *) fail 'This runtime supports Minimal 20261101 and 20261129. Use LiveGUI for other images.' ;;
+        6.18.57|6.18.65|6.18.68) ;;
+        *) fail 'This runtime supports Minimal 20261101, 20261129 and 20261220. Use LiveGUI for other images.' ;;
     esac
     if ((${#install_args[@]} == 0)); then
         devices=$(lsblk -dnro TYPE) || fail 'Could not identify attached devices.'

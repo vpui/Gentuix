@@ -58,7 +58,7 @@ Wykonawca chroni cały nośnik USB, z którego działa system live, oraz wszystk
 
 ## Zakres sprawdzenia
 
-Portage 3.0.77 rozwiązało zależności dla ośmiu profili z wyborem `open` i siedmiu pulpitów z obiema gałęziami NVIDIA na przypiętych drzewach Gentoo `0695056` i, dla Plasmy, `78e149f`. Lista zainstalowanych pakietów odtwarzała stage3 desktop z 22 listopada 2026. Test nie korzystał z serwera pakietów binarnych. Niezależna bramka w C przyjęła plany zbudowane z tych list. Próba nie obejmuje kompilacji sterownika NVIDIA.
+Portage 3.0.77 rozwiązało zależności dla ośmiu profili z wyborem `open` i siedmiu pulpitów z obiema gałęziami NVIDIA na przypiętych drzewach Gentoo `0695056` i, dla Plasmy, `78e149f`. Lista zainstalowanych pakietów odtwarzała stage3 desktop z 22 listopada 2026. Test nie korzystał z serwera pakietów binarnych. Niezależna bramka w C przyjęła plany zbudowane z tych list. Kompilację sterownika NVIDIA sprawdziła osobna próba `dev.34`.
 
 27 grudnia 2026 wykonawca `dev.33` przeszedł próbę na emulowanym komputerze w QEMU. DMI wskazywało laptop, a nie maszynę referencyjną. Użyto UEFI z obecnym i wyłączonym Secure Boot, systemu live z partycji ISO na nośniku USB, dysku docelowego NVMe 16 GiB i osobnego roboczego ext4.
 
@@ -67,4 +67,15 @@ Portage 3.0.77 rozwiązało zależności dla ośmiu profili z wyborem `open` i s
 - Prawdziwa bramka C przyjęła plan z listą pakietów konsoli i sterowników `open`. Wykonawca ukończył partycjonowanie, formatowanie, rozpakowanie, konfigurację i instalację GRUB.
 - Po odłączeniu USB i dysku roboczego komputer uruchomił się z samego NVMe przez `EFI/BOOT/BOOTX64.EFI`. Partycje, konto, nazwa komputera, język i strefa odpowiadały planowi.
 
-System docelowy w tej próbie pochodził z Ubuntu i używał konfiguracji dracut generowanej dla profilu sprzętowego. Potwierdza to ścieżkę wykonawcy na UEFI, USB i NVMe. Nie potwierdza działania pakietów Gentoo ani sterowników graficznych.
+System docelowy w próbie `dev.33` pochodził z Ubuntu i używał konfiguracji dracut generowanej dla profilu sprzętowego. Potwierdza to ścieżkę wykonawcy na UEFI, USB i NVMe. Nie potwierdza działania pakietów Gentoo ani sterowników graficznych.
+
+### Gentoo z Xfce i sterownikiem NVIDIA 595
+
+27 grudnia 2026 kod `dev.34` przygotował prawdziwe Gentoo z Xfce 4.20 i profilem `nvidia-595`. Użyto oficjalnego stage3, przypiętego drzewa Portage i bieżącego serwera pakietów binarnych. Portage wykonało 200 transakcji, w tym 175 binarnych i 25 ze źródeł. Przygotowanie na dwóch procesorach trwało 35 minut.
+
+- Moduły `nvidia`, `nvidia-modeset`, `nvidia-drm` i `nvidia-uvm` 595.112.07 skompilowały się dla jądra `6.18.65-gentoo-dist-bin`. Obraz initramfs ich nie zawiera.
+- Wykonawca zainstalował ten system na emulowanym laptopie z UEFI i dyskiem NVMe 40 GiB. Bramka C przyjęła plan.
+- Po odłączeniu USB i dysku roboczego system dwukrotnie uruchomił się z samego NVMe do LightDM. Logowanie otworzyło polską sesję Xfce. `systemctl is-system-running` zwróciło `running`, a lista usług z błędem była pusta.
+- Jądro załadowało kod modułu `nvidia` bez błędów symboli i zgłosiło `No NVIDIA GPU found`. Emulowany komputer nie ma karty NVIDIA.
+
+Przygotowanie działało w kontenerze. Pominięto tam kontrolę maszyny wirtualnej i nośnika live oraz dodano certyfikat serwera proxy. Skrypt próby wywołał funkcje wykonawcy bezpośrednio, bez kreatora i bez ponownej kontroli stage3. Obraz, przyspieszenie 3D, zawieszanie i dźwięk na fizycznej karcie NVIDIA pozostają do sprawdzenia.

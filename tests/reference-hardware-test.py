@@ -62,6 +62,25 @@ class HardwareTests(unittest.TestCase):
             with self.subTest(adapters=adapters), self.assertRaisesRegex(Refusal, reason):
                 hardware.select("nvidia", adapters, physical=True)
 
+    def test_every_listed_card_receives_its_own_branch(self):
+        self.assertEqual(set(hardware.NVIDIA_DEVICES), {"nvidia-580", "nvidia-595"})
+        for branch, devices in hardware.NVIDIA_DEVICES.items():
+            self.assertGreater(len(devices), 100)
+            for device in devices:
+                self.assertEqual(hardware.select("nvidia", [hardware.Adapter(hardware.NVIDIA, device)], physical=True),
+                                 branch, device)
+
+    def test_cards_newer_than_the_driver_keep_working_with_open_drivers(self):
+        """The proprietary package blocks nouveau, so an unlisted card would lose its display."""
+        for device in ("0x3fff", "0x1dff", "0x2fff"):
+            card = hardware.Adapter(hardware.NVIDIA, device)
+            with self.subTest(device=device):
+                with self.assertRaisesRegex(Refusal, "does not list"):
+                    hardware.select("nvidia", [card], physical=True)
+                with self.assertRaisesRegex(Refusal, "does not list"):
+                    hardware.select("nvidia", [RTX, card], physical=True)
+                self.assertEqual(hardware.select("auto", [card], physical=True), "open")
+
     def test_unknown_choice_is_refused(self):
         with self.assertRaises(Refusal):
             hardware.select("nouveau", [RTX], physical=True)

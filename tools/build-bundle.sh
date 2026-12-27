@@ -30,7 +30,7 @@ case "$kind" in
         install -m 755 build/installer-fb-dynamic "$base/bin/installer-fb"
         install -m 755 build/installer-x11 build/installer-wizard "$base/bin/"
         install -m 644 docs/*.md docs/*.txt docs/*.png docs/livegui-020-szkic.json "$base/docs/"
-        install -m 644 data/wizard.css data/reviewed-packages.json "$base/data/"
+        install -m 644 data/wizard.css data/reviewed-packages.json data/nvidia-devices.json "$base/data/"
         install -m 644 data/profiles/*.ini "$base/data/profiles/"
         install -m 644 data/locales/*.ini "$base/data/locales/"
         install -m 644 data/bootstrap/gentoo-weekly.gpg data/bootstrap/livegui.iso.asc "$base/data/bootstrap/"

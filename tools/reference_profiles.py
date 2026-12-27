@@ -28,27 +28,18 @@ polkit.addAdminRule(function(action, subject) {
 
 PLASMA_PROFILE = "default/linux/amd64/23.0/desktop/plasma/systemd"
 PLASMA_VARIANT = "sddm-wayland-vmsvga"
-PIPEWIRE_PACKAGE = "media-video/pipewire"
-PIPEWIRE_BELL_ATOM = f"={PIPEWIRE_PACKAGE}-1.6.9"
-PIPEWIRE_BELL_REVISION = "dc117ab7ea0711334b5fe4c3f7db409b3a962985"
-PIPEWIRE_BELL_SHA256 = "47716e4142d428106f3cef4f3b4641a51dd71b2bd9ca21dd5882c0566968c0f3"
-PIPEWIRE_BELL_FILE = "x11-bell-idempotent.patch"
-PIPEWIRE_BELL_PATCH_DIRS = (
-    "etc/portage/patches",
-    "etc/portage/patches/media-video",
-    f"etc/portage/patches/{PIPEWIRE_BELL_ATOM[1:]}",
-)
-PIPEWIRE_BELL_TARGET = f"{PIPEWIRE_BELL_PATCH_DIRS[-1]}/{PIPEWIRE_BELL_FILE}"
-PIPEWIRE_BELL_DESKTOPS = frozenset({"plasma", "lxqt"})
+# This release contains the X11 logout fix that earlier installers applied as a patch.
+PIPEWIRE_ATOM = "=media-video/pipewire-1.6.12"
 
 PLASMA_ROOTS = (
     "=kde-plasma/plasma-meta-6.7.6", "=kde-plasma/kwin-6.7.6-r1", "=kde-plasma/plasma-workspace-6.7.6-r1",
     "kde-apps/dolphin", "kde-apps/konsole",
-    PIPEWIRE_BELL_ATOM, "media-video/wireplumber", "media-fonts/noto",
+    PIPEWIRE_ATOM, "media-video/wireplumber", "media-fonts/noto",
 )
 PLASMA_USE = (
     "kde-plasma/plasma-meta systemd -elogind display-manager sddm networkmanager bluetooth pulseaudio xwayland\n"
     "media-video/pipewire X sound-server\n"
+    "sys-libs/minizip-ng compat\n"
 )
 PLASMA_SESSION_FILES = {
     "usr/bin/sddm", "usr/bin/kwin_wayland", "usr/bin/plasmashell", "usr/bin/startplasma-wayland",
@@ -61,15 +52,15 @@ PLASMA_SESSION_FILES = {
 GNOME_PROFILE = "default/linux/amd64/23.0/desktop/gnome/systemd"
 GNOME_VARIANT = "gdm-wayland-vmsvga"
 GNOME_ROOTS = (
-    "=gnome-base/gnome-48.0", "=gnome-base/gnome-shell-50.6", "=x11-wm/mutter-50.6",
-    "=gnome-base/gdm-50.3-r2", "=gui-libs/gtk-4.22.5-r1:4", "sys-apps/xdg-desktop-portal-gnome",
-    "media-video/pipewire",
+    "=gnome-base/gnome-50.5", "=gnome-base/gnome-shell-50.6", "=x11-wm/mutter-50.6",
+    "=gnome-base/gdm-50.3-r2", "=gui-libs/gtk-4.22.5-r2:4", "sys-apps/xdg-desktop-portal-gnome",
+    PIPEWIRE_ATOM,
     "media-video/wireplumber", "media-fonts/noto",
 )
 GNOME_USE = (
     "gnome-base/gnome -classic -extras\n"
     "media-video/pipewire sound-server\n"
-    "=net-libs/ngtcp2-1.25.0 gnutls\n"
+    "=net-libs/ngtcp2-1.26.0 gnutls\n"
 )
 GNOME_SESSION_FILES = {
     "usr/bin/dconf", "usr/bin/gnome-shell", "usr/bin/gnome-session", "usr/bin/kgx", "usr/bin/nautilus", "usr/bin/wpctl",
@@ -82,7 +73,7 @@ GNOME_SESSION_FILES = {
 XFCE_ROOTS = (
     "=xfce-base/xfce4-meta-4.20", *LIGHTDM_ROOTS,
     "xfce-extra/xfce4-screensaver", "gnome-extra/polkit-gnome", "gnome-extra/nm-applet", "net-misc/networkmanager",
-    "sys-apps/xdg-desktop-portal-gtk", "media-video/pipewire", "media-video/wireplumber", "media-fonts/noto",
+    "sys-apps/xdg-desktop-portal-gtk", PIPEWIRE_ATOM, "media-video/wireplumber", "media-fonts/noto",
 )
 XFCE_USE = (
     "xfce-base/xfce4-meta -cdr editor pulseaudio upower\n"
@@ -106,7 +97,7 @@ LXQT_VARIANT = "sddm-x11-openbox-vmsvga"
 LXQT_ROOTS = (
     "=lxqt-base/lxqt-meta-2.4.0", "=x11-wm/openbox-3.6.1-r11", "=x11-misc/xscreensaver-6.12-r2",
     "gnome-extra/nm-applet", "net-misc/networkmanager", "sys-apps/xdg-desktop-portal-gtk",
-    PIPEWIRE_BELL_ATOM, "media-video/wireplumber", "media-fonts/noto",
+    PIPEWIRE_ATOM, "media-video/wireplumber", "media-fonts/noto",
 )
 LXQT_USE = (
     # nm-applet uses XEmbed on this X11 profile. StatusNotifier alone cannot show it.
@@ -136,7 +127,7 @@ MATE_ROOTS = (
     "=mate-base/mate-1.28.0", "mate-extra/mate-polkit", "mate-extra/mate-screensaver",
     "x11-terms/mate-terminal", *LIGHTDM_ROOTS,
     "gnome-extra/nm-applet", "net-misc/networkmanager", "sys-apps/xdg-desktop-portal-gtk",
-    "media-video/pipewire", "media-video/wireplumber", "media-fonts/noto",
+    PIPEWIRE_ATOM, "media-video/wireplumber", "media-fonts/noto",
 )
 MATE_USE = (
     "x11-misc/lightdm X non-root systemd\n"
@@ -159,7 +150,7 @@ CINNAMON_ROOTS = (
     "=gnome-extra/cinnamon-6.6.9", "gnome-extra/cinnamon-screensaver", "x11-terms/gnome-terminal",
     *LIGHTDM_ROOTS, "net-misc/networkmanager",
     "sys-apps/xdg-desktop-portal-gtk", "sys-apps/xdg-desktop-portal-xapp",
-    "media-video/pipewire", "media-video/wireplumber", "media-fonts/noto",
+    PIPEWIRE_ATOM, "media-video/wireplumber", "media-fonts/noto",
 )
 CINNAMON_USE = (
     "gnome-extra/cinnamon -wayland networkmanager\n"
@@ -183,7 +174,7 @@ I3_ROOTS = (
     "=x11-wm/i3-4.25.1", "=x11-misc/i3status-2.15", "=x11-misc/i3lock-2.16", "=x11-misc/dmenu-5.4",
     "x11-terms/xfce4-terminal", "xfce-base/thunar", *LIGHTDM_ROOTS,
     "gnome-extra/polkit-gnome", "gnome-extra/nm-applet", "net-misc/networkmanager",
-    "sys-apps/xdg-desktop-portal-gtk", "media-video/pipewire", "media-video/wireplumber", "media-fonts/noto",
+    "sys-apps/xdg-desktop-portal-gtk", PIPEWIRE_ATOM, "media-video/wireplumber", "media-fonts/noto",
 )
 I3_USE = (
     "x11-misc/lightdm X non-root systemd\n"
@@ -268,11 +259,11 @@ ONLINE_DESKTOPS = {
     "i3": DesktopReference(CONSOLE_PROFILE, LIGHTDM_VARIANT, I3_ROOTS, I3_USE,
                            I3_SESSION_FILES, "lightdm.service"),
 }
-ONLINE_MATERIALS = {"none": "prepared-reference.json",
-                    **{desktop: f"prepared-{desktop}.json" for desktop in ONLINE_DESKTOPS},
-                    **{desktop: f"prepared-{desktop}-{PIPEWIRE_BELL_REVISION[:8]}-2.json"
-                       for desktop in PIPEWIRE_BELL_DESKTOPS},
-                    "lxqt": f"prepared-lxqt-{PIPEWIRE_BELL_REVISION[:8]}-2-{LXQT_OPENBOX_SHA256[:8]}.json"}
+# Systems prepared from another Gentoo tree keep their own names and are never reused with this one.
+MATERIAL_TREE = "f5a036f"
+ONLINE_MATERIALS = {"none": f"prepared-reference-{MATERIAL_TREE}.json",
+                    **{desktop: f"prepared-{desktop}-{MATERIAL_TREE}.json" for desktop in ONLINE_DESKTOPS},
+                    "lxqt": f"prepared-lxqt-{MATERIAL_TREE}-{LXQT_OPENBOX_SHA256[:8]}.json"}
 
 
 def session_variant(desktop, hardware):
@@ -291,7 +282,7 @@ def online_material(desktop, init, hardware=None):
             return None
         return ONLINE_MATERIALS[desktop].removesuffix(".json") + f"-{hardware}.json"
     if init == "openrc" and desktop == "none":
-        return "prepared-reference-openrc.json"
+        return ONLINE_MATERIALS["none"].removesuffix(".json") + "-openrc.json"
     if init == "systemd":
         return ONLINE_MATERIALS.get(desktop)
     return None

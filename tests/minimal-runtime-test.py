@@ -33,8 +33,6 @@ class MinimalRuntimeTests(unittest.TestCase):
             shutil.copyfile(repository / "VERSION", package / "VERSION")
             shutil.copyfile(repository / "tools/prepare-reference.py", tools / "prepare-reference.py")
             keyring = Path("data/bootstrap/gentoo-weekly.gpg")
-            patch_file = Path("data/patches/pipewire/x11-bell-idempotent.patch")
-            patch_license = patch_file.with_name("COPYING")
             for path in assemble.WORKER_DATA + assemble.PREPARATION_DATA:
                 (package / path.parent).mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(repository / path, package / path)
@@ -44,8 +42,6 @@ class MinimalRuntimeTests(unittest.TestCase):
             staged = root / assemble.STAGE / "gui/reference/tools"
             self.assertTrue((staged / "prepare-reference.py").is_file())
             self.assertEqual((staged.parent / keyring).read_bytes(), (repository / keyring).read_bytes())
-            self.assertEqual((staged.parent / patch_file).read_bytes(), (repository / patch_file).read_bytes())
-            self.assertEqual((staged.parent / patch_license).read_bytes(), (repository / patch_license).read_bytes())
             for branch in (None, "nvidia-595"):
                 review = [sys.executable, "-EsB", "-c",
                           "import runpy; assert runpy.run_path('prepare-reference.py')"

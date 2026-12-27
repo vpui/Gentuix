@@ -20,16 +20,13 @@ from reference_hardware import HARDWARE_PROFILES, required_files
 from reference_profiles import (CONSOLE_PROFILE, I3_CONFIG_PATH, I3_SESSION_CONFIG, I3_SESSION_ENTRY, I3_SESSION_PATH,
                                 LXQT_OPENBOX_SHA256, LXQT_OPENBOX_STOCK, LXQT_OPENBOX_STOCK_SHA256,
                                 LXQT_OPENBOX_TEMPLATE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_NETWORK,
-                                OPENRC_CONSOLE_PROFILE, online_material,
-                                PIPEWIRE_BELL_ATOM, PIPEWIRE_BELL_DESKTOPS, PIPEWIRE_BELL_FILE,
-                                PIPEWIRE_BELL_PATCH_DIRS, PIPEWIRE_BELL_REVISION,
-                                PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET, PIPEWIRE_PACKAGE, session_variant)
+                                OPENRC_CONSOLE_PROFILE, online_material, session_variant)
 from reference_sources import (KERNEL_ARTIFACT, KERNEL_ARTIFACT_SHA512, REPO as REVISION, OPENRC_STAGE, SYSTEMD_STAGE,
                                Sources, acquire, repository_pin, verify_kernel, verify_repository, verify_stage)
 from reference_storage import Refusal, check_fixture, lock, mounts, protect_live, workspace_mount
 from reference_wizard import protected_path
 
-KERNEL_VERSION = "6.18.65"
+KERNEL_VERSION = "6.18.68"
 KERNEL_RELEASE = f"{KERNEL_VERSION}-gentoo-dist-bin"
 KERNEL_ATOM = f"=sys-kernel/gentoo-kernel-bin-{KERNEL_VERSION}"
 BOOT_KERNEL = f"boot/vmlinuz-{KERNEL_RELEASE}"
@@ -248,19 +245,6 @@ def configure_portage(work, desktop="none", *, init="systemd", hardware=None):
         configure_hardware(etc, HARDWARE_PROFILES[hardware])
     if reference:
         usefile(etc / f"package.use/gentuix-{desktop}", reference.use)
-    if desktop in PIPEWIRE_BELL_DESKTOPS:
-        patch = Path(__file__).resolve().parents[1] / "data/patches/pipewire" / PIPEWIRE_BELL_FILE
-        patch_bytes = patch.read_bytes()
-        require(hashlib.sha256(patch_bytes).hexdigest() == PIPEWIRE_BELL_SHA256,
-                "The pinned PipeWire X11 patch is missing or changed.")
-        target = work.root / PIPEWIRE_BELL_TARGET
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Portage applies user patches as an unprivileged user. The private
-        # preparation umask would otherwise cause it to skip this patch.
-        for directory in PIPEWIRE_BELL_PATCH_DIRS:
-            (work.root / directory).chmod(0o755)
-        target.write_bytes(patch_bytes)
-        target.chmod(0o644)
     installkernel_init = "-systemd" if init == "openrc" else "systemd"
     usefile(etc / "package.use/gentoo-installer-reference",
             "sys-boot/grub fonts -sdl -truetype themes\n"
@@ -294,7 +278,7 @@ def installed_packages(root):
 def reviewed_packages(desktop, hardware=None):
     """Return the versions selected by the pinned tree when no binary package exists."""
     record = json.loads(REVIEWED_PACKAGES.read_text(encoding="ascii"))[desktop]
-    require(record["revision"] == repository_pin(desktop).revision,
+    require(record["revision"] == repository_pin().revision,
             "The reviewed package list belongs to another Gentoo tree.")
     return {*record["packages"], *(record["hardware"].get(hardware, ()) if hardware else ())}
 
@@ -384,15 +368,8 @@ def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="sys
     if hardware:
         atoms += HARDWARE_PROFILES[hardware].packages
     emerge = ("emerge", *EMERGE_ARGS)
-    if desktop in PIPEWIRE_BELL_DESKTOPS:
-        # Portage accepts package names or slots in --usepkg-exclude.
-        # The root atom separately pins the version that receives the patch.
-        emerge += ("--usepkg-exclude=" + PIPEWIRE_PACKAGE,)
     try:
         with work.runtime():
-            if desktop in PIPEWIRE_BELL_DESKTOPS:
-                work.chroot("runuser", "-u", "portage", "--", "test", "-r", "/" + PIPEWIRE_BELL_TARGET,
-                            offline=True)
             work.chroot("getuto")
             online = work.chroot(*emerge, "--usepkg=y", "--getbinpkg=y",
                                  "--pretend", "--verbose", *atoms, capture=True)
@@ -418,16 +395,10 @@ def prepare_packages(work, kernel_source, baseline, desktop="none", *, init="sys
             resolv.write_bytes(previous_bytes)
             resolv.chmod(0o644)
 
-    resolution = package_resolution(root, baseline, repository_pin(desktop).revision)
+    resolution = package_resolution(root, baseline, repository_pin().revision)
     if hardware:
         missing = set(HARDWARE_PROFILES[hardware].packages) - {row["atom"] for row in resolution["packages"]}
         require(not missing, "The driver packages were not merged: " + ", ".join(sorted(missing)))
-    if desktop in PIPEWIRE_BELL_DESKTOPS:
-        require(any(row["atom"] == PIPEWIRE_BELL_ATOM and row["source"] == "source"
-                    for row in resolution["packages"]),
-                "This desktop requires PipeWire rebuilt from source with the X11 logout fix.")
-        resolution["patches"] = [{"atom": PIPEWIRE_BELL_ATOM, "revision": PIPEWIRE_BELL_REVISION,
-                                  "sha256": PIPEWIRE_BELL_SHA256}]
     return resolution
 
 
@@ -501,7 +472,7 @@ def snapshot(work):
             "size_bytes": size, "installed_bytes": installed_bytes}
 
 
-def publish(work, result, filename="prepared-reference.json"):
+def publish(work, result, filename):
     output = work.workspace / filename
     pending = work.run_dir / output.name
     with pending.open("x", encoding="ascii") as stream:
@@ -543,7 +514,7 @@ def build_prepared(workspace, sources, resources, report, *, binary_cache_from=N
     report("unpack_sources")
     stage3 = verify_stage(sources.stage3, sources.digests, sources.keyring,
                           stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
-    verify_repository(sources.repo_archive, repository_pin(desktop))
+    verify_repository(sources.repo_archive, repository_pin())
     verify_kernel(sources.kernel_artifact)
     isolate_mounts()
     work = Work(workspace)

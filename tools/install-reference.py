@@ -21,8 +21,6 @@ from reference_hardware import (HARDWARE_PROFILES, graphics_adapters, licenses, 
                                 select)
 from reference_profiles import (CONSOLE_PROFILE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_PROFILE,
                                 LXQT_OPENBOX_SHA256, LXQT_OPENBOX_TEMPLATE, MATE_PANEL, online_material,
-                                PIPEWIRE_BELL_DESKTOPS, PIPEWIRE_BELL_PATCH_DIRS,
-                                PIPEWIRE_BELL_SHA256, PIPEWIRE_BELL_TARGET,
                                 POLKIT_ADMIN_RULE, POLKIT_ADMIN_RULE_PATH,
                                 hardware_supported, session_variant)
 from reference_sources import (
@@ -38,6 +36,7 @@ from reference_wizard import (
 
 
 VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
+CONSOLE_MATERIAL = online_material("none", "systemd")
 HYPRLAND_VARIANT = "sddm-uwsm-vmsvga"
 ESP = 512 * MIB
 SCHEDULE = (
@@ -109,9 +108,8 @@ def verify_stage(media, stage_pin=SYSTEMD_STAGE):
                        stage_pin=stage_pin)
 
 
-def inspect_system_tree(archive, measured_paths, patch_paths):
+def inspect_system_tree(archive, measured_paths):
     entries, checksums = set(), {}
-    patch_directories = set(patch_paths)
     command = ["zstd", "-dc"]
     with subprocess.Popen(command, stdin=archive, stdout=subprocess.PIPE, env=SAFE_ENV) as decoder:
         try:
@@ -120,9 +118,6 @@ def inspect_system_tree(archive, measured_paths, patch_paths):
                 # already inspected to keep memory bounded on live systems.
                 while (member := tree.next()) is not None:
                     name = member.name.removeprefix("./")
-                    if name in patch_directories and (name in entries or not member.isdir() or
-                                                       member.uid != 0 or member.mode != 0o755):
-                        raise Refusal("The PipeWire patch directory is inaccessible to Portage. Prepare new materials.")
                     entries.add(name)
                     if name in measured_paths:
                         if name in checksums or not member.isfile():
@@ -131,8 +126,6 @@ def inspect_system_tree(archive, measured_paths, patch_paths):
                             raise Refusal("The MATE panel must be a nonempty executable accessible to the desktop user.")
                         if name == LXQT_OPENBOX_TEMPLATE and (member.uid != 0 or member.mode != 0o600):
                             raise Refusal("The LXQt Openbox template must be private and root-owned.")
-                        if patch_paths and name == PIPEWIRE_BELL_TARGET and (member.uid != 0 or member.mode != 0o644):
-                            raise Refusal("The PipeWire patch is inaccessible to Portage. Prepare new materials.")
                         with tree.extractfile(member) as content:
                             checksums[name] = hashlib.file_digest(content, "sha256").hexdigest()
                     tree.members.clear()
@@ -156,17 +149,11 @@ def checked_boot(archive, boot, resolution, desktop="none", *, init="systemd", h
     if boot.get("loader") not in ("grub", "grub-efi"):
         raise Refusal("The reference stage requires the verified GRUB EFI chain.")
     measured = {boot["kernel"], boot["initramfs"]}
-    patch_paths = PIPEWIRE_BELL_PATCH_DIRS if desktop in PIPEWIRE_BELL_DESKTOPS else ()
-    if patch_paths:
-        measured.add(PIPEWIRE_BELL_TARGET)
     if desktop == "lxqt":
         measured.add(LXQT_OPENBOX_TEMPLATE)
     if desktop == "mate":
         measured.add(MATE_PANEL)
-    entries, checksums = inspect_system_tree(archive, measured, patch_paths)
-    if patch_paths and (not set(patch_paths).issubset(entries) or
-                        checksums.get(PIPEWIRE_BELL_TARGET) != PIPEWIRE_BELL_SHA256):
-        raise Refusal("The prepared desktop system lacks the pinned PipeWire logout fix. Prepare new materials.")
+    entries, checksums = inspect_system_tree(archive, measured)
     if desktop == "lxqt" and checksums.get(LXQT_OPENBOX_TEMPLATE) != LXQT_OPENBOX_SHA256:
         raise Refusal("The LXQt Openbox template is missing or changed. Prepare new materials.")
     expected = {"etc/os-release", boot["kernel"], boot["initramfs"], "usr/bin/sudo", "usr/bin/env-update"}
@@ -306,7 +293,7 @@ def resolve_material(args, workspace, stack):
     if staged["sha256"] != hash_file(archive) or staged["size_bytes"] != os.fstat(archive.fileno()).st_size:
         raise Refusal("The prepared filesystem archive changed.")
     resolution = material["dependency_resolution"]
-    if resolution["repository_revision"] != repository_pin(desktop).revision:
+    if resolution["repository_revision"] != repository_pin().revision:
         raise Refusal("This reference path requires the pinned Gentoo tree.")
     checked_boot(archive, material["boot"], resolution, desktop, init=init, hardware=hardware)
     return material, archive
@@ -937,7 +924,7 @@ def main():
     parser.add_argument("--wizard-uid", type=int)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--media", type=Path, default=Path("/mnt/gi-media"))
-    parser.add_argument("--material", default="prepared-reference.json")
+    parser.add_argument("--material", default=CONSOLE_MATERIAL)
     parser.add_argument("--prepare-console", action="store_true",
                         help="prepare the selected online reference profile on demand")
     parser.add_argument("--physical-machine", action="store_true",
@@ -949,7 +936,7 @@ def main():
     parser.add_argument("--system-language", default="en_US.UTF-8")
     parser.add_argument("--timezone", default="UTC")
     args = parser.parse_args()
-    if args.prepare_console and (args.action != "serve" or args.material != "prepared-reference.json"):
+    if args.prepare_console and (args.action != "serve" or args.material != CONSOLE_MATERIAL):
         parser.error("--prepare-console requires serve with the default reference material.")
     if os.geteuid():
         raise Refusal("Use the separate reference worker in a root console.")

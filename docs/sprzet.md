@@ -1,0 +1,59 @@
+# Sterowniki i instalacja na prawdziwym komputerze
+
+**Status: eksperymentalne.** Kod, testy i rozwiązanie zależności są sprawdzone. Nie wykonano jeszcze instalacji na fizycznym komputerze ani uruchomienia pulpitu na układzie Intel, AMD lub NVIDIA. Wyniki takich prób trafią do [macierzy kwalifikacji](kwalifikacja-0.3.md).
+
+## Dobór sterowników
+
+Kreator ma na ekranie **Sprzęt** ustawienie **Sterowniki grafiki**.
+
+| Wybór | Układy | Pakiety |
+| --- | --- | --- |
+| Automatycznie, otwarte (`open`) | Intel, AMD i NVIDIA przez nouveau | Mesa z obrazu stage3, sterowniki Xorg, `linux-firmware`, mikrokod Intel, SOF dla dźwięku |
+| NVIDIA, własnościowy (`nvidia-595`) | Turing i nowsze, od GTX 16 i RTX 20 | Jak wyżej oraz `nvidia-drivers-595.112.07-r2` |
+| NVIDIA, własnościowy (`nvidia-580`) | Maxwell, Pascal i Volta, m.in. GTX 750, 900 i 10 | Jak wyżej oraz `nvidia-drivers-580.196.07` |
+
+Wykonawca sam wybiera gałąź 580 lub 595 na podstawie identyfikatora PCI. Odmawia przy starszych kartach i przy kilku kartach wymagających różnych gałęzi. Układ hybrydowy Intel lub AMD z NVIDIA jest dozwolony. Granice generacji pochodzą z nazw układów w [pci.ids](https://pci-ids.ucw.cz/).
+
+Stage3 desktop zawiera już Mesę zbudowaną dla `amdgpu`, `intel`, `nouveau`, `radeon` i `radeonsi`. Profil sprzętowy zachowuje te ustawienia, więc Mesa nie wymaga kompilacji. W maszynach VirtualBox i QEMU wybór automatyczny pozostaje bez zmian i używa dotychczasowej konfiguracji referencyjnej.
+
+Profile sprzętowe akceptują licencje tylko dla wskazanych pakietów: `linux-fw-redistributable`, `intel-ucode` i, po wyborze własnościowego sterownika, `NVIDIA-2025`. Plan zawiera ich pełną listę. Reszta systemu pozostaje przy `@FREE`.
+
+Aby sprawdzić komputer bez zmian na dysku, uruchom LiveGUI i z katalogu pakietu wykonaj `./gentoo-installer --probe`. Sekcja **Dobór sterowników** pokaże wykryte karty i wynik obu wyborów.
+
+## Instalacja
+
+**Zatwierdzenie planu usuwa całą zawartość wybranego dysku.** Przed próbą wykonaj kopię danych i odłącz dyski, które mają pozostać nienaruszone.
+
+Wymagania:
+
+- procesor x86-64, rozruch UEFI i wyłączony Secure Boot,
+- oficjalne Gentoo LiveGUI amd64 z płyty lub zapisane bezpośrednio na nośniku USB. Ventoy i kopiowanie systemu live do RAM nie są obsługiwane,
+- dysk docelowy SATA lub NVMe z sektorem logicznym 512 B i numerem seryjnym albo WWN,
+- osobny dysk z systemem plików ext4, co najmniej 40 GiB, na materiały robocze,
+- połączenie z internetem.
+
+1. W LiveGUI rozpakuj zweryfikowany pakiet w katalogu administratora, na przykład `/opt`. Zamontuj roboczy ext4 jako `/mnt/gi-work`. Katalog musi należeć do roota i być chroniony przed zapisem innych użytkowników.
+2. Ustal stabilną nazwę dysku docelowego poleceniem `ls -l /dev/disk/by-id`. Porównaj model i pojemność z wynikiem `lsblk -o NAME,SIZE,MODEL,SERIAL,MOUNTPOINTS`.
+3. W konsoli administratora uruchom wykonawcę. Opcja `--physical-machine` jest świadomą zgodą na pracę poza maszyną referencyjną.
+
+```sh
+python3 -EsB tools/install-reference.py serve --prepare-console --physical-machine \
+  --workspace /mnt/gi-work \
+  --target /dev/disk/by-id/IDENTYFIKATOR_DYSKU_DOCELOWEGO \
+  --wizard-uid UID_UZYTKOWNIKA_LIVE
+```
+
+4. Jako użytkownik LiveGUI uruchom `./gentoo-installer --wizard`. Wybierz sterowniki, pulpit, konto i ten sam dysk, a następnie **Przygotuj instalację**.
+5. Przed zatwierdzeniem porównaj identyfikator dysku w planie. Po zakończeniu wyłącz komputer i odłącz nośnik live oraz dysk roboczy.
+
+Wykonawca chroni cały nośnik USB, z którego działa system live, oraz wszystkie zamontowane dyski. Instaluje GRUB w ścieżce zapasowej UEFI `EFI/BOOT/BOOTX64.EFI` i nie zmienia wpisów rozruchowych w firmware. Jeżeli komputer uruchamia inny dysk, wybierz nowy dysk w menu rozruchu.
+
+## Ograniczenia
+
+- Hyprland i konsola OpenRC nie mają jeszcze profilu sprzętowego. Wariant bez pulpitu obsługuje sieć przewodową przez DHCP.
+- Własnościowy sterownik NVIDIA wymaga pulpitu. Moduł jądra jest budowany podczas przygotowania systemu.
+- Secure Boot, BIOS, sektory logiczne 4096 B, szyfrowanie i zachowanie istniejących partycji nadal wymagają osobnych prac. [Kryteria 1.0](stabilne-wydanie.md)
+
+## Zakres sprawdzenia
+
+Portage 3.0.77 rozwiązało zależności dla ośmiu profili z wyborem `open` i siedmiu pulpitów z obiema gałęziami NVIDIA na przypiętych drzewach Gentoo `0695056` i, dla Plasmy, `78e149f`. Lista zainstalowanych pakietów odtwarzała stage3 desktop z 22 listopada 2026. Test nie korzystał z serwera pakietów binarnych. Wszystkie dodatkowe pakiety są na liście dopuszczonych wersji, a niezależna bramka w C przyjęła plany zbudowane z tych list. Próba nie obejmuje kompilacji sterownika NVIDIA.

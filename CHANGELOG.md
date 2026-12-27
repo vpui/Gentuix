@@ -2,6 +2,8 @@
 
 ## Development
 
+- Local `0.3.2-dev.33` adds graphics driver profiles for Intel, AMD and NVIDIA. The wizard offers open drivers or the proprietary NVIDIA driver, and the worker picks the 580 or 595 branch from the PCI ID. Hardware profiles add firmware and Intel microcode, use the real GPU and accept licenses per package. Portage resolved every desktop with each profile on the pinned trees. No physical installation has been performed yet. [Hardware guide](docs/sprzet.md)
+- Local `0.3.2-dev.33` adds the experimental `--physical-machine` worker option for x86-64 UEFI computers. It accepts a LiveGUI written to USB and protects that whole disk. NVMe drives identified by EUI no longer fail the target comparison.
 - Local `0.3.2-dev.32` waits up to 10 seconds for udev to report the disk serial number or WWN. After one kexec the by-id link existed before the serial number, and the worker refused the disk. A disk without an identifier is still refused. A VM boot with this change is pending.
 - Local `0.3.2-dev.32` assembles the Minimal graphics runtime from the original LiveGUI ISO when it is attached to a second optical drive. Every range is still checked against the signed recipe. The stage3 download also tries a third mirror, and the wizard explains how to continue once Gentoo withdraws a pinned build.
 - Added `tools/check-pins.py` and a weekly workflow that report pinned Gentoo builds that are missing or older than 28 days.

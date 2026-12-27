@@ -29,7 +29,7 @@ STAGE = Path("gentoo-compact-stage")
 GUI_ROOT = STAGE / "gui/root"
 WORKER_TOOLS = (
     "install-reference.py", "minimal-reference.py", "reference_storage.py", "reference_wizard.py", "reference_sources.py",
-    "reference_profiles.py",
+    "reference_profiles.py", "reference_hardware.py",
     "hyprland_session.py", "hyprland-share-picker.py", "render-hyprland.py",
 )
 PREPARATION_DATA = (

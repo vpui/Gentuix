@@ -155,6 +155,20 @@ static void profiles_survive_review(Wizard *wizard)
     }
 }
 
+static void graphics_choice_on_hardware_page(Wizard *wizard)
+{
+    show_page(wizard, PAGE_HARDWARE);
+    settle_layout();
+    GtkWidget *combo = wizard->fields[OPT_GRAPHICS];
+    g_assert_nonnull(combo);
+    g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), "nvidia"));
+    settle_layout();
+    g_assert_cmpstr(config_get(&wizard->config, OPT_GRAPHICS), ==, "nvidia");
+    g_assert_true(gtk_widget_get_sensitive(wizard->defaults));
+    config_reset_page(&wizard->config, PAGE_HARDWARE);
+    g_assert_cmpstr(config_get(&wizard->config, OPT_GRAPHICS), ==, "auto");
+}
+
 static void wizard_scenario(void)
 {
     Wizard wizard = {0};
@@ -179,6 +193,7 @@ static void wizard_scenario(void)
     hidden_override_is_reviewed(&wizard);
     german_draft_at_larger_scale(&wizard);
     profiles_survive_review(&wizard);
+    graphics_choice_on_hardware_page(&wizard);
     g_signal_handlers_disconnect_matched(wizard.window, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, NULL);
     gtk_widget_destroy(wizard.window);
     g_free(wizard.system_font);

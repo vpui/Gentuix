@@ -146,6 +146,36 @@ static void independent_translation_and_plural_forms(void)
     translations_clear(&text);
 }
 
+static gboolean hardware_issue(const InstallConfig *config, const Hardware *hardware, const char *id)
+{
+    g_autoptr(GArray) issues = validate_config(config, NULL, hardware);
+    for (guint i = 0; i < issues->len; ++i) {
+        ConfigIssue issue = g_array_index(issues, ConfigIssue, i);
+        if (g_str_equal(issue.id, id))
+            return issue.error && issue.page == PAGE_HARDWARE;
+    }
+    return FALSE;
+}
+
+static void nvidia_choice_needs_an_nvidia_card(void)
+{
+    InstallConfig config;
+    config_init(&config);
+    GraphicsDevice intel = {.vendor_id = "0x8086", .device_id = "0x46a6"};
+    GraphicsDevice nvidia = {.vendor_id = "0x10de", .device_id = "0x2684"};
+    Hardware hardware = {.arch = "x86_64", .efi = TRUE, .disks = g_ptr_array_new(), .graphics = g_ptr_array_new()};
+    g_ptr_array_add(hardware.graphics, &intel);
+    g_assert_false(hardware_issue(&config, &hardware, "issue.nvidia_missing"));
+    g_assert_true(config_set(&config, OPT_GRAPHICS, "nvidia"));
+    g_assert_true(hardware_issue(&config, &hardware, "issue.nvidia_missing"));
+    g_ptr_array_add(hardware.graphics, &nvidia);
+    g_assert_false(hardware_issue(&config, &hardware, "issue.nvidia_missing"));
+    g_assert_false(config_set(&config, OPT_GRAPHICS, "nouveau"));
+    g_ptr_array_unref(hardware.graphics);
+    g_ptr_array_unref(hardware.disks);
+    config_clear(&config);
+}
+
 static void rtl_catalogue_uses_english_rules_for_its_fallback(void)
 {
     Translations text = {0};
@@ -350,6 +380,7 @@ int main(int argc, char **argv)
     g_test_add_func("/model/target-swap", target_change_invalidates_selection);
     g_test_add_func("/model/components", selected_components_affect_package_roots);
     g_test_add_func("/model/hardware-graphics", detects_multiple_pci_graphics_devices);
+    g_test_add_func("/model/nvidia-choice", nvidia_choice_needs_an_nvidia_card);
     return g_test_run();
 }
 

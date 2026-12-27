@@ -17,6 +17,8 @@ GIB = 1024 * MIB
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
 SYS_BLOCK = Path("/sys/dev/block")
 DEV_BLOCK = Path("/dev/block")
+# Set only by the administrator's explicit --physical-machine option.
+PHYSICAL_AUTHORIZED = False
 UDEV_WAIT = 10
 
 
@@ -91,60 +93,87 @@ def children(directory):
     return sorted(rows)
 
 
-def check_fixture():
+def reference_vm():
     product = read("/sys/class/dmi/id/product_name")
     vendor = read("/sys/class/dmi/id/sys_vendor")
-    if os.uname().machine != "x86_64" or not (
-        product == "VirtualBox" and vendor in {"innotek GmbH", "Oracle Corporation"}
-        or product in {"Standard PC (Q35 + ICH9, 2009)", "Standard PC (i440FX + PIIX, 1996)"}
-        and vendor == "QEMU"
-    ):
-        raise Refusal("This reference worker requires an x86-64 VirtualBox or QEMU guest.")
+    return (product == "VirtualBox" and vendor in {"innotek GmbH", "Oracle Corporation"}
+            or product in {"Standard PC (Q35 + ICH9, 2009)", "Standard PC (i440FX + PIIX, 1996)"}
+            and vendor == "QEMU")
+
+
+def authorize_physical_machine():
+    global PHYSICAL_AUTHORIZED
+    PHYSICAL_AUTHORIZED = True
+
+
+def physical_machine():
+    return PHYSICAL_AUTHORIZED and not reference_vm()
+
+
+def check_fixture():
+    if os.uname().machine != "x86_64" or not (reference_vm() or PHYSICAL_AUTHORIZED):
+        raise Refusal("This reference worker requires an x86-64 VirtualBox or QEMU guest. "
+                      "The experimental --physical-machine option permits another x86-64 computer.")
     if not Path("/sys/firmware/efi").is_dir():
         raise Refusal("UEFI boot could not be verified.")
     secure_variables = list(Path("/sys/firmware/efi/efivars").glob("SecureBoot-*"))
     if len(secure_variables) != 1 or secure_variables[0].read_bytes()[4:] != b"\0":
-        raise Refusal("This boot chain requires a guest with Secure Boot already off.")
+        raise Refusal("This boot chain requires Secure Boot to be off already.")
+
+
+def live_medium(number):
+    """Return the block IDs of an accepted live medium, or None for an unsupported device."""
+    directory = sys_block(number)
+    if not (directory / "partition").exists() and (directory / "device/type").is_file() \
+       and read(directory / "device/type") == "5":
+        return {number}
+    if not physical_machine():
+        return None
+    # A written ISO can be mounted from the USB disk or its first partition. Protect the whole disk.
+    disk = directory.parent if (directory / "partition").exists() else directory
+    return {read(disk / "dev"), *(row[1] for row in children(disk))}
 
 
 def protect_live(records):
-    """Confirm the dracut optical live origin. Return all currently mounted block IDs."""
+    """Confirm the dracut live origin. Return all block IDs used by it or currently mounted."""
     match = re.search(r"(?:^|\s)root=live:CDLABEL=([A-Za-z0-9_.+-]+)(?=\s|$)",
                       read("/proc/cmdline"))
     if not match:
-        raise Refusal("The live kernel command line has no supported optical CDLABEL.")
+        raise Refusal("The live kernel command line has no supported CDLABEL.")
     protected = {entry.number for entry in records if (SYS_BLOCK / entry.number).exists()}
     label = match[1]
     # Validation combines the active mount, its block identity, optical type and
     # filesystem label. Merely seeing a live ISO attached proves nothing.
     candidates = []
     for entry in records:
-        if entry.filesystem != "iso9660" or not re.fullmatch(r"/dev/sr\d+", entry.source):
+        if entry.filesystem != "iso9660" or not re.fullmatch(r"/dev/(sr\d+|sd[a-z]+\d*|nvme\d+n\d+(p\d+)?)",
+                                                             entry.source):
             continue
         if entry.point not in {Path("/run/initramfs/live"), Path("/run/initramfs/iso")}:
             continue
         info = os.stat(entry.source)
         if not stat.S_ISBLK(info.st_mode) or device_number(info) != entry.number:
-            raise Refusal("The live optical mount does not match its block device.")
-        directory = sys_block(entry.number)
-        if read(directory / "device/type") != "5":
-            raise Refusal("The live medium is not a verified optical device.")
+            raise Refusal("The live mount does not match its block device.")
+        medium = live_medium(entry.number)
+        if medium is None:
+            continue
         actual_label = run("blkid", "-p", "-s", "LABEL", "-o", "value",
                            entry.source, capture=True).stdout.strip()
         if actual_label == label:
-            candidates.append(entry)
+            candidates.append((entry, medium))
     if len(candidates) != 1:
-        raise Refusal("The current optical live origin could not be established uniquely.")
-    optical = candidates[0]
+        raise Refusal("The current live origin could not be established uniquely.")
+    origin, medium = candidates[0]
+    protected |= medium
     squash = [
         entry for entry in records if entry.filesystem == "squashfs"
         and (SYS_BLOCK / entry.number / "loop/backing_file").exists()
     ]
     if not any(
-        Path(read(SYS_BLOCK / entry.number / "loop/backing_file")).is_relative_to(optical.point)
+        Path(read(SYS_BLOCK / entry.number / "loop/backing_file")).is_relative_to(origin.point)
         for entry in squash
     ):
-        raise Refusal("No mounted squashfs loop links the live runtime to the optical origin.")
+        raise Refusal("No mounted squashfs loop links the live runtime to its medium.")
     return protected
 
 

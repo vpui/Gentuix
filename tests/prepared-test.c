@@ -49,7 +49,7 @@ static void setup(Fixture *fixture, gconstpointer unused)
         "\"topology\":\"/sys/devices/pci0000:00/virtio2/block/vda\",\"device_number\":\"252:0\","
         "\"size_bytes\":8589934592,\"layout_sha256\":\"" LAYOUT_SHA "\"},"
         "\"artifacts\":{\"stage3\":{\"sha256\":\"" STAGE3_SHA "\",\"size_bytes\":100000,"
-        "\"filename\":\"stage3-amd64-desktop-systemd-20261122T164601Z.tar.xz\","
+        "\"filename\":\"stage3-amd64-desktop-systemd-20261220T170102Z.tar.xz\","
         "\"sha512\":\"" STAGE3_SHA STAGE3_SHA "\","
         "\"signer\":\"13EBBDBEDE7A12775DFDB1BABB572E0E2D182910\"},"
         "\"system_tree\":{\"sha256\":\"" TREE_SHA "\",\"size_bytes\":200000,\"path\":\"reference-root.tar\","
@@ -337,10 +337,10 @@ static void hardware_policy(Fixture *fixture, gconstpointer unused)
     struct json_object *configuration = part(fixture->plan, "configuration");
     struct json_object *resolution = part(fixture->plan, "dependency_resolution");
     const char *const rows[][3] = {
-        {"=sys-firmware/intel-microcode-20260925_p20260925", "binary", "initramfs split-ucode"},
+        {"=sys-firmware/intel-microcode-20261110_p20261111", "binary", "initramfs split-ucode"},
         {"=sys-firmware/sof-firmware-2026.09.2", "binary", ""},
         {"=sys-kernel/linux-firmware-20261019", "binary", "initramfs redistributable"},
-        {"=x11-drivers/nvidia-drivers-595.112.07-r2", "source", "X dist-kernel modules tools wayland"},
+        {"=x11-drivers/nvidia-drivers-595.112.13", "source", "X dist-kernel modules tools wayland"},
     };
     add_desktop_package_rows(fixture, resolution, rows, 3);
     set_string(configuration, "hardware_profile", "open");
@@ -381,19 +381,19 @@ static void nvidia_desktop_policy(Fixture *fixture, gconstpointer unused)
     struct json_object *configuration = part(fixture->plan, "configuration");
     struct json_object *resolution = part(fixture->plan, "dependency_resolution");
     const char *const rows[][3] = {
-        {"=gnome-extra/polkit-gnome-0.105-r2", "binary", ""},
-        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=gnome-extra/polkit-gnome-0.105-r3", "binary", ""},
+        {"=media-video/pipewire-1.6.12", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X wayland"},
-        {"=sys-firmware/intel-microcode-20260925_p20260925", "binary", "initramfs split-ucode"},
+        {"=sys-firmware/intel-microcode-20261110_p20261111", "binary", "initramfs split-ucode"},
         {"=sys-firmware/sof-firmware-2026.09.2", "binary", ""},
         {"=sys-kernel/linux-firmware-20261019", "binary", "initramfs redistributable"},
         {"=x11-base/xorg-server-21.1.26", "binary", "udev"},
-        {"=x11-drivers/nvidia-drivers-580.196.07", "source", "X dist-kernel modules tools wayland"},
+        {"=x11-drivers/nvidia-drivers-580.196.11", "source", "X dist-kernel modules tools wayland"},
         {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
         {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
         {"=xfce-base/xfce4-meta-4.20", "source", ""},
-        {"=xfce-base/xfce4-session-4.20.4", "binary", "X policykit xscreensaver"},
+        {"=xfce-base/xfce4-session-4.20.4-r1", "binary", "X policykit xscreensaver"},
         {"=xfce-base/xfwm4-4.20.0", "binary", ""},
         {"=xfce-extra/xfce4-screensaver-4.20.2", "binary", "X locking pam systemd"},
     };
@@ -430,7 +430,7 @@ static void openrc_console_policy(Fixture *fixture, gconstpointer unused)
     set_string(configuration, "init", "openrc");
     set_string(configuration, "profile", "default/linux/amd64/23.0/desktop");
     refuses(fixture, PREPARED_ARTIFACTS);
-    set_string(stage3, "filename", "stage3-amd64-desktop-openrc-20261122T164601Z.tar.xz");
+    set_string(stage3, "filename", "stage3-amd64-desktop-openrc-20261220T170102Z.tar.xz");
     refuses(fixture, PREPARED_POLICY);
     struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
     accepts(fixture, NULL);
@@ -454,17 +454,6 @@ static void regional_preferences(Fixture *fixture, gconstpointer unused)
     refuses(fixture, PREPARED_UNSUPPORTED);
 }
 
-static void add_pipewire_bell_patch(struct json_object *resolution)
-{
-    struct json_object *patches = json_object_new_array();
-    struct json_object *patch = json_object_new_object();
-    set_string(patch, "atom", "=media-video/pipewire-1.6.9");
-    set_string(patch, "revision", "dc117ab7ea0711334b5fe4c3f7db409b3a962985");
-    set_string(patch, "sha256", "47716e4142d428106f3cef4f3b4641a51dd71b2bd9ca21dd5882c0566968c0f3");
-    json_object_array_add(patches, patch);
-    json_object_object_add(resolution, "patches", patches);
-}
-
 static void plasma_policy(Fixture *fixture, gconstpointer unused)
 {
     (void)unused;
@@ -485,16 +474,14 @@ static void plasma_policy(Fixture *fixture, gconstpointer unused)
         {"=kde-plasma/plasma-workspace-6.7.6-r1", "binary", "systemd"},
         {"=kde-plasma/polkit-kde-agent-6.7.6", "binary", ""},
         {"=kde-plasma/xdg-desktop-portal-kde-6.7.6", "binary", ""},
-        {"=media-video/pipewire-1.6.9", "source", "X sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=media-video/pipewire-1.6.12", "source", "X sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
     };
     struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
-    refuses(fixture, PREPARED_POLICY);
-    add_pipewire_bell_patch(resolution);
     accepts(fixture, NULL);
-    set_string(json_object_array_get_idx(packages, 8), "source", "binary");
+    set_string(json_object_array_get_idx(packages, 8), "use", "sound-server systemd");
     refuses(fixture, PREPARED_POLICY);
-    set_string(json_object_array_get_idx(packages, 8), "source", "source");
+    set_string(json_object_array_get_idx(packages, 8), "use", "X sound-server systemd");
     set_string(json_object_array_get_idx(packages, 3), "use", "lock systemd");
     refuses(fixture, PREPARED_POLICY);
     set_string(json_object_array_get_idx(packages, 3), "use", "lock screencast systemd");
@@ -515,12 +502,12 @@ static void gnome_policy(Fixture *fixture, gconstpointer unused)
 
     const char *const rows[][3] = {
         {"=gnome-base/gdm-50.3-r2", "binary", "systemd"},
-        {"=gnome-base/gnome-48.0", "source", ""},
+        {"=gnome-base/gnome-50.5", "source", ""},
         {"=gnome-base/gnome-session-50.1", "binary", "systemd"},
         {"=gnome-base/gnome-shell-50.6", "binary", "networkmanager pipewire systemd"},
-        {"=gnome-base/nautilus-49.6-r2", "binary", "gnome"},
-        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=gnome-base/nautilus-50.4-r1", "binary", "gnome"},
+        {"=media-video/pipewire-1.6.12", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gnome-50.0", "binary", "wayland"},
         {"=x11-wm/mutter-50.6", "binary", "screencast systemd"},
     };
@@ -542,15 +529,15 @@ static void xfce_policy(Fixture *fixture, gconstpointer unused)
     refuses(fixture, PREPARED_POLICY);
 
     const char *const rows[][3] = {
-        {"=gnome-extra/polkit-gnome-0.105-r2", "binary", ""},
-        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=gnome-extra/polkit-gnome-0.105-r3", "binary", ""},
+        {"=media-video/pipewire-1.6.12", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
         {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
         {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
         {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
         {"=xfce-base/xfce4-meta-4.20", "source", "editor pulseaudio upower"},
-        {"=xfce-base/xfce4-session-4.20.4", "binary", "X policykit xscreensaver"},
+        {"=xfce-base/xfce4-session-4.20.4-r1", "binary", "X policykit xscreensaver"},
         {"=xfce-base/xfwm4-4.20.0", "binary", "opengl"},
         {"=xfce-extra/xfce4-screensaver-4.20.2", "binary", "X locking pam systemd"},
     };
@@ -580,8 +567,8 @@ static void lxqt_policy(Fixture *fixture, gconstpointer unused)
         {"=lxqt-base/lxqt-panel-2.4.1-r2", "source", "pulseaudio statusnotifier tray volume"},
         {"=lxqt-base/lxqt-policykit-2.4.0", "binary", ""},
         {"=lxqt-base/lxqt-session-2.4.0", "binary", "udev"},
-        {"=media-video/pipewire-1.6.9", "source", "X sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=media-video/pipewire-1.6.12", "source", "X sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
         {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
         {"=x11-misc/pcmanfm-qt-2.4.1", "binary", ""},
@@ -590,8 +577,6 @@ static void lxqt_policy(Fixture *fixture, gconstpointer unused)
         {"=x11-wm/openbox-3.6.1-r11", "binary", ""},
     };
     struct json_object *packages = add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
-    refuses(fixture, PREPARED_POLICY);
-    add_pipewire_bell_patch(resolution);
     accepts(fixture, NULL);
     set_string(json_object_array_get_idx(packages, 4), "use", "pulseaudio statusnotifier volume");
     refuses(fixture, PREPARED_POLICY);
@@ -600,9 +585,9 @@ static void lxqt_policy(Fixture *fixture, gconstpointer unused)
     refuses(fixture, PREPARED_POLICY);
     set_string(json_object_array_get_idx(packages, 3), "use", "policykit powermanagement sddm");
     accepts(fixture, NULL);
-    set_string(json_object_array_get_idx(packages, 7), "source", "binary");
+    set_string(json_object_array_get_idx(packages, 7), "use", "sound-server systemd");
     refuses(fixture, PREPARED_POLICY);
-    set_string(json_object_array_get_idx(packages, 7), "source", "source");
+    set_string(json_object_array_get_idx(packages, 7), "use", "X sound-server systemd");
     set_string(json_object_array_get_idx(packages, 3), "use", "policykit powermanagement sddm window-manager");
     refuses(fixture, PREPARED_POLICY);
     set_string(json_object_array_get_idx(packages, 3), "use", "policykit powermanagement sddm");
@@ -627,14 +612,14 @@ static void mate_policy(Fixture *fixture, gconstpointer unused)
         {"=mate-base/mate-session-manager-1.28.0-r1", "binary", "systemd"},
         {"=mate-extra/mate-polkit-1.28.1-r2", "binary", ""},
         {"=mate-extra/mate-screensaver-1.28.0", "binary", "X pam systemd"},
-        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=media-video/pipewire-1.6.12", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
         {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
         {"=x11-misc/lightdm-1.32.0-r5", "source", "X non-root systemd"},
         {"=x11-misc/lightdm-gtk-greeter-2.0.9-r1", "source", ""},
         {"=x11-terms/mate-terminal-1.28.1", "binary", ""},
-        {"=x11-wm/marco-1.28.1-r2", "binary", "startup-notification"},
+        {"=x11-wm/marco-1.28.1-r3", "binary", "startup-notification"},
     };
     /* Rebuild a valid manifest without nm-applet. */
     add_desktop_package_rows(fixture, resolution, rows + 1, G_N_ELEMENTS(rows) - 1);
@@ -669,8 +654,8 @@ static void cinnamon_policy(Fixture *fixture, gconstpointer unused)
         {"=gnome-extra/cinnamon-screensaver-6.6.1", "source", "systemd"},
         {"=gnome-extra/cinnamon-session-6.6.4", "source", "systemd"},
         {"=gnome-extra/nemo-6.6.4", "source", ""},
-        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=media-video/pipewire-1.6.12", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
         {"=sys-apps/xdg-desktop-portal-xapp-1.1.3", "binary", ""},
         {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
@@ -699,9 +684,9 @@ static void i3_policy(Fixture *fixture, gconstpointer unused)
 
     const char *const rows[][3] = {
         {"=gnome-extra/nm-applet-1.36.0", "binary", ""},
-        {"=gnome-extra/polkit-gnome-0.105-r2", "binary", ""},
-        {"=media-video/pipewire-1.6.9", "binary", "sound-server systemd"},
-        {"=media-video/wireplumber-0.5.18", "binary", "systemd"},
+        {"=gnome-extra/polkit-gnome-0.105-r3", "binary", ""},
+        {"=media-video/pipewire-1.6.12", "binary", "sound-server systemd"},
+        {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X"},
         {"=x11-base/xorg-server-21.1.26", "binary", "systemd xorg"},
         {"=x11-misc/dmenu-5.4", "binary", ""},

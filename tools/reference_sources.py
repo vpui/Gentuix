@@ -18,15 +18,15 @@ from reference_wizard import protected_path
 
 
 RELEASE_KEY = "13EBBDBEDE7A12775DFDB1BABB572E0E2D182910"
-REPO = "06950562eaa70c506f4058308c71f2f24010aba4"
-REPO_TAR_SHA256 = "2ffdb026b8dad3b6dbfa8612193f3fda020a4ca4333d653b8e53f2ba29fbf4b9"
-REPO_TAR_SIZE = 333547520
-REPO_ARCHIVE = "portage-0695056.tar.gz"
-KERNEL_ARTIFACT = "gentoo-kernel-6.18.65-1.amd64.gpkg.tar"
-KERNEL_ARTIFACT_SIZE = 475852800
+REPO = "f5a036feff2b29f8008c3ebbeb6dd0789bc8e37d"
+REPO_TAR_SHA256 = "d41d755c4228b9f0c511b4b19b8a9662997aa38ff06a281a20c0eb751eefed21"
+REPO_TAR_SIZE = 330762240
+REPO_ARCHIVE = "portage-f5a036f.tar.gz"
+KERNEL_ARTIFACT = "gentoo-kernel-6.18.68-1.amd64.gpkg.tar"
+KERNEL_ARTIFACT_SIZE = 476508160
 KERNEL_ARTIFACT_SHA512 = (
-    "c727da2d55399b72c1f54a279258b06c98fb743169a02539316f65470cefed76152"
-    "bf08428817484be0e3ac16d8f2f623da5974d720f93301b0fb7817308ecf0"
+    "48a449363b7d256ac267e8d1fcc4bccbb3002f087c01c084ffca1c3b66d64c8ac515"
+    "c152e62ce7442440fb53d0ed5a305ad0eeb136ae528a19e66ccc6251f4fc"
 )
 MIRRORS = ("distfiles.gentoo.org", "distfiles-cdn.gentoo.org", "gentoo.osuosl.org")
 AUTOBUILDS = "/releases/amd64/autobuilds/"
@@ -64,16 +64,16 @@ class StagePin(NamedTuple):
 
 
 SYSTEMD_STAGE = StagePin(
-    "stage3-amd64-desktop-systemd-20261122T164601Z.tar.xz",
-    AUTOBUILDS + "20261122T164601Z/", 905503944,
-    "a83a4a5b5f46b73655848931d19891579e37bbe85792e38a52e69d8f9b7205938356"
-    "a5cec5157feef16bcda07560847c4f2e0319d342925b41e8499de148b955",
+    "stage3-amd64-desktop-systemd-20261220T170102Z.tar.xz",
+    AUTOBUILDS + "20261220T170102Z/", 917501540,
+    "5abe014fa98bee4ee8f452ff7f0e134d1f02f63ab3084b56e4b2505728afeb28b373"
+    "b540ce6c29656a0a5e9c964da643b8ce9cbab0eb2b5fd6cc703986719ae0",
 )
 OPENRC_STAGE = StagePin(
-    "stage3-amd64-desktop-openrc-20261122T164601Z.tar.xz",
-    AUTOBUILDS + "20261122T164601Z/", 898364208,
-    "7303caf1ce26ba6830625e4ac271032d8c1a7231c75501834b2e09ba79b6ae56b7bb"
-    "7c95fe5ed8ff6582caf2ff57fe41b7f9265207ad6838d7e396ec46fc2c85",
+    "stage3-amd64-desktop-openrc-20261220T170102Z.tar.xz",
+    AUTOBUILDS + "20261220T170102Z/", 913103152,
+    "103b7cea5fb3a15dbe1f930c5034c79e7333d0894cbe3ea4524669c8007ed827a26f"
+    "352ffd13a7f1c1cbb1685995758f5d4b48e63535ab630700853920b73487",
 )
 
 
@@ -84,15 +84,7 @@ class RepositoryPin(NamedTuple):
     tar_sha256: str
 
 
-PLASMA_REPOSITORY = RepositoryPin(
-    "78e149f278c5b2c18bc06e3159c31d9a0828f34e", "portage-78e149f.tar.gz", 221194240,
-    "0445c4a69caa8e2158ca7c642fe66246c9ec94f57391c3e2e0be61ffff748c5b",
-)
-
-
-def repository_pin(desktop="none"):
-    if desktop == "plasma":
-        return PLASMA_REPOSITORY
+def repository_pin():
     return RepositoryPin(REPO, REPO_ARCHIVE, REPO_TAR_SIZE, REPO_TAR_SHA256)
 
 
@@ -257,13 +249,13 @@ def cached_file(cache, name, fetch, verify):
 def workspace_sources(workspace, desktop="none", *, stage_pin=SYSTEMD_STAGE):
     cache = workspace / "reference-sources"
     return Sources(cache / stage_pin.filename, cache / (stage_pin.filename + ".DIGESTS"), RELEASE_KEYRING,
-                   cache / repository_pin(desktop).name, cache / KERNEL_ARTIFACT)
+                   cache / repository_pin().name, cache / KERNEL_ARTIFACT)
 
 
 def acquire(workspace, report, desktop="none", *, stage_pin=SYSTEMD_STAGE):
     protected_path(workspace)
     paths = workspace_sources(workspace, desktop, stage_pin=stage_pin)
-    pin = repository_pin(desktop)
+    pin = repository_pin()
     cache = paths.stage3.parent
     cache.mkdir(mode=0o700, exist_ok=True)
     protected_path(cache)

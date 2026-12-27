@@ -16,7 +16,7 @@ esac
     die 'Ten pakiet wymaga gościa VirtualBox z UEFI.'
 tools_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 minimal_label=$("$tools_dir/minimal-kexec-probe" --compact-release) ||
-    die 'Uruchom przypięte oficjalne Minimal 20261101 albo 20261129.'
+    die 'Uruchom przypięte oficjalne Minimal 20261101, 20261129 albo 20261220.'
 [[ $(cat /proc/cmdline) == *" root=live:CDLABEL=$minimal_label "* ]] ||
     die 'Brak oczekiwanej etykiety startowej Gentoo Minimal.'
 medium=$(findmnt -rn --mountpoint /run/initramfs/live -o SOURCE) ||

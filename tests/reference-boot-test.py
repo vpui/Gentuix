@@ -132,6 +132,34 @@ class ReferenceBootTests(unittest.TestCase):
                 self.assertIn('GRUB_CMDLINE_LINUX="rd.luks.uuid=luks-uuid rd.vconsole.keymap=pl"\n', defaults)
                 self.assertIn("crypt", (root / boot.ENCRYPTED_INITRAMFS_CONFIG).read_text())
 
+    def test_every_copy_of_the_kernel_is_signed(self):
+        """GRUB lists both names in /boot, and reinstalling the kernel copies the image kept in /usr/src."""
+        copies = ("boot/vmlinuz-6.18-test", "boot/kernel-6.18-test", "usr/src/linux-6.18-test/arch/x86/boot/bzImage")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in (*copies, "boot/grub/x", "efi/EFI/BOOT/BOOTX64.EFI", "usr/share/shim/BOOTX64.EFI",
+                         "usr/share/shim/mmx64.efi", "etc/portage/make.conf"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_bytes(b"plain")
+
+            def run(*command, **_options):
+                arguments = command[2:]
+                if arguments[0] == "openssl":
+                    (root / arguments[arguments.index("-out") + 1].lstrip("/")).write_bytes(b"key")
+                elif arguments[0] == "grub-mkstandalone":
+                    (root / "boot/grub/grubx64.efi").write_bytes(b"plain")
+                elif arguments[0] == "sbsign":
+                    source, output = arguments[-1], arguments[arguments.index("--output") + 1]
+                    self.assertEqual((root / source.lstrip("/")).read_bytes(), b"plain")
+                    (root / output.lstrip("/")).write_bytes(b"signed")
+
+            with patch.object(boot, "run", side_effect=run):
+                boot.sign_boot_files(root, ENTRY, "gentoo", "uuid", separate_boot=False)
+            for name in (*copies, "efi/EFI/BOOT/grubx64.efi"):
+                self.assertEqual((root / name).read_bytes(), b"signed", name)
+            self.assertEqual((root / "boot/kernel-6.18-test").stat().st_mode & 0o777, 0o644)
+            self.assertEqual((root / "etc/portage/secureboot.pem").stat().st_mode & 0o777, 0o600)
+
     def test_configuration_does_not_follow_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "root"

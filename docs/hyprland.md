@@ -74,7 +74,7 @@ W przypiętym drzewie Gentoo deklarowane minima kompozytora spełniają stabilne
 
 | Rola | Domyślny kandydat i sprawdzenie |
 | --- | --- |
-| Terminal i uruchamianie programów | `gui-apps/foot::gentoo`, `x11-misc/rofi::gentoo[wayland]`, skróty i pomoc w pierwszej sesji. Rofi uruchamiać jako klienta Wayland. Pomoc podaje skróty, drogę do podstawowych ustawień i naprawy sesji. |
+| Terminal i uruchamianie programów | `gui-terms/foot::gentoo`, `x11-misc/rofi::gentoo[wayland]`, skróty i pomoc w pierwszej sesji. Rofi uruchamiać jako klienta Wayland. Pomoc podaje skróty, drogę do podstawowych ustawień i naprawy sesji. |
 | Panel, powiadomienia i tapeta | `gui-apps/waybar::gentoo` z zegarem i tray, `gui-apps/mako::gentoo` i `gui-apps/swaybg::gentoo` z neutralnym tłem. Moduły przestrzeni roboczych Waybara wymagają sprawdzenia zgodności z IPC Hyprlanda 0.57. Bez panelu dostęp do podstawowych funkcji zapewniają pomocnik i skróty. |
 | Sieć | `net-misc/networkmanager::gentoo` z D-Bus, `gnome-extra/nm-applet::gentoo[appindicator]` dla tray i `nmtui` po dobraniu właściwego USE NetworkManager. Jeden backend zarządza interfejsem. Hasło Wi-Fi odbiera agent NetworkManager, a plan i logi zapisują wyłącznie typ połączenia i stan operacji. |
 | Audio i mikrofon | `media-video/pipewire::gentoo` z serwerem dźwięku i zgodnymi opcjami ALSA/Pulse, `media-video/wireplumber::gentoo` i `media-sound/pavucontrol::gentoo`. Jeden menedżer sesji i jedna implementacja serwera Pulse. Test odtwarzania, przełączenia źródła, nagrania i uprawnień. |

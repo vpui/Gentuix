@@ -35,6 +35,11 @@ class Resolved(Exception):
     """The plan is complete. Stop before Portage fetches a package."""
 
 
+def official_lines(text):
+    """Drop the lines of the Hyprland recipe that need its separate repository."""
+    return "".join(line for line in text.splitlines(keepends=True) if "::hyproverlay" not in line)
+
+
 def cases():
     yield "none", None, "openrc"
     for desktop in ("none", *ONLINE_DESKTOPS):
@@ -42,6 +47,7 @@ def cases():
         for hardware in HARDWARE_PROFILES:
             if desktop != "none" or hardware == "open":
                 yield desktop, hardware, "systemd"
+    yield "hyprland", None, "systemd"
 
 
 def unpack(work, sources, destination):
@@ -90,6 +96,8 @@ def resolve(module, workspace, run_dir, case, bases, from_source):
     work.chroot = limited
     prepare = module["prepare_packages"]
     try:
+        if desktop == "hyprland":
+            return resolve_hyprland(module, work)
         module["configure_portage"](work, desktop, init=init, hardware=hardware)
         with patch.dict(prepare.__globals__, resolution_transactions=captured):
             prepare(work, sources.kernel_artifact, {}, desktop, init=init, hardware=hardware,
@@ -111,6 +119,26 @@ def resolve(module, workspace, run_dir, case, bases, from_source):
     raise Refusal("Portage did not return a plan.")
 
 
+def resolve_hyprland(module, work):
+    """Resolve the official packages of the Hyprland recipe. Its overlay is audited separately."""
+    recipe = run_path(str(Path(__file__).with_name("prepare-hyprland.py")))
+    usefile, etc = module["usefile"], work.root / "etc/portage"
+    module["configure_portage"](work, "none")
+    name = "gentoo-installer-hyprland"
+    usefile(etc / "package.use" / name, official_lines(recipe["PORTAGE_USE"]))
+    usefile(etc / "package.accept_keywords" / name,
+            official_lines("".join(f"{atom} ~amd64\n" for atom in recipe["KEYWORDS"])))
+    usefile(etc / "sets" / name, official_lines(recipe["PORTAGE_SET"]))
+    with (etc / "make.conf").open("a", encoding="ascii") as conf:
+        conf.write('\nVIDEO_CARDS="vmware"\n')
+    with work.runtime(), recipe["temporary_dns"](work.root, module):
+        work.chroot("getuto")
+        output = work.chroot(*recipe["PORTAGE_OPTIONS"], "--getbinpkg=y", "--pretend",
+                             *module["REFERENCE_PACKAGES"], f"@{name}", capture=True)
+    recipe["transactions"](output)
+    return output
+
+
 def selections(output):
     """Return exact versions. Binary rows end with a build number that is not part of the version."""
     return {re.sub(r"-[0-9]+(?=:|$)", "", row[2], count=1) if row[1] == "binary" else row[2]
@@ -121,6 +149,8 @@ def reviewed(plans):
     """Store the shared packages once and list only the additions of each hardware profile."""
     result = {}
     for (desktop, hardware, _), output in plans.items():
+        if desktop == "hyprland":
+            continue
         record = result.setdefault(desktop, {"revision": repository_pin().revision,
                                              "packages": set(), "hardware": {}})
         packages = selections(output)
@@ -139,7 +169,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path, help="private directory for sources and temporary systems")
     parser.add_argument("--write", action="store_true", help="replace data/reviewed-packages.json")
-    parser.add_argument("--desktop", choices=("none", *ONLINE_DESKTOPS), help="check a single desktop")
+    parser.add_argument("--desktop", choices=("none", *ONLINE_DESKTOPS, "hyprland"), help="check a single desktop")
     args = parser.parse_args()
     if args.write and args.desktop:
         parser.error("--write needs every desktop")
@@ -161,13 +191,15 @@ def main():
                 output = resolve(module, workspace, run_dir, case, bases, False)
                 plans[case] = output
                 methods = [row[1] for row in ROW.finditer(output)]
-                if args.write:
+                if desktop == "hyprland":
+                    pass
+                elif args.write:
                     # An alternative dependency can differ between the two plans. Review both.
                     plans[case] += resolve(module, workspace, run_dir, case, bases, True)
                 else:
                     module["resolution_transactions"](output, desktop, hardware)
                 print(f"OK {name}: {methods.count('binary')} binary, {methods.count('ebuild')} source", flush=True)
-            except Refusal as error:
+            except (Refusal, ValueError) as error:
                 refused += 1
                 print(f"REFUSED {name}: {error}", flush=True)
     finally:

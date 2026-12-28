@@ -34,7 +34,7 @@ OFFICIAL_PACKAGES = (
     "media-sound/pavucontrol::gentoo",
     "net-misc/networkmanager::gentoo[policykit,systemd,tools,wifi]",
     "gnome-extra/nm-applet::gentoo[appindicator]",
-    "gui-apps/foot::gentoo",
+    "gui-terms/foot::gentoo",
     "x11-misc/rofi::gentoo[wayland]",
     "gui-apps/mako::gentoo",
     "gui-apps/waybar::gentoo[tray]",

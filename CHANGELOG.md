@@ -2,6 +2,7 @@
 
 ## Development
 
+- Local `0.3.2-dev.40` installs the foot terminal under its new Gentoo name, `gui-terms/foot`. The pinned tree no longer has `gui-apps/foot`, so preparing Hyprland stopped before any package was built. The weekly package survey now also resolves the official packages of the Hyprland recipe: 160 signed binaries and 21 source builds on 29 December 2026. The full preparation is still untested.
 - Local `0.3.2-dev.39` signs every copy of the kernel for Secure Boot. dev.38 left `/boot/kernel-*` and the image in `/usr/src` unsigned, so a menu made by `grub-mkconfig` could point to a kernel that shim rejects. In QEMU a reinstalled kernel kept its signature, and the system started from the generated menu with Secure Boot on. [Updates](docs/rozruch-i-szyfrowanie.md#aktualizacje)
 - Local `0.3.2-dev.38` adds three choices to the wizard: LUKS2 encryption of the system partition, BIOS boot, and Secure Boot through the signed shim. The plan names the extra partitions and steps, and the C gate checks them against the boot mode of the running computer. A plan without the requested encryption never reaches the approval form. [Guide and results](docs/rozruch-i-szyfrowanie.md)
 - A real Gentoo with Xfce was installed three times on an emulated computer with an NVMe disk: UEFI with encryption and active Secure Boot, BIOS with encryption, and plain UEFI. Each installation booted from that disk alone to LightDM with no failed services. Encryption from the official LiveGUI and any physical computer are still untested.

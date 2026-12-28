@@ -75,6 +75,14 @@ class ReviewedPackagesTest(unittest.TestCase):
         self.assertEqual(record["packages"], ["sys-block/parted-3.7"])
         self.assertEqual(record["hardware"], {"nvidia-595": ["x11-drivers/nvidia-drivers-595.112.13:0/595"]})
 
+    def test_survey_checks_the_official_part_of_hyprland(self):
+        extract = run_path(str(ROOT / "tools/survey-packages.py"))["official_lines"]
+        self.assertEqual(extract("=a/b-1::hyproverlay x\nc/d::gentoo y\ne/f z\n"), "c/d::gentoo y\ne/f z\n")
+        recipe = run_path(str(ROOT / "tools/prepare-hyprland.py"))
+        roots = extract(recipe["PORTAGE_SET"]).splitlines()
+        self.assertIn("gui-terms/foot::gentoo", roots)
+        self.assertTrue(all("::gentoo" in atom for atom in roots))
+
 
 if __name__ == "__main__":
     unittest.main()

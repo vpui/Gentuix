@@ -51,7 +51,7 @@ Serwer binarny Gentoo przechowuje tylko nowsze kompilacje, a instalator używa p
 
 Od `dev.34` plik `data/reviewed-packages.json` zawiera wszystkie wersje, które wybiera przypięte drzewo, gdy żaden pakiet binarny nie jest dostępny. Portage kompiluje wersję z tej listy, jeśli podpisany pakiet zniknął. Inna wersja, podslot lub repozytorium nadal zatrzymuje przygotowanie. Źródła sprawdza Manifest z przypiętego drzewa.
 
-`tools/survey-packages.py KATALOG` rozwiązuje wszystkie profile w prawdziwym stage3 i porównuje je z bieżącym serwerem, bez instalowania pakietów. Opcja `--write` tworzy listę od nowa po zmianie przypięć. Kontrola działa co tydzień w GitHub Actions.
+`tools/survey-packages.py KATALOG` rozwiązuje wszystkie profile w prawdziwym stage3 i porównuje je z bieżącym serwerem, bez instalowania pakietów. Opcja `--write` tworzy listę od nowa po zmianie przypięć. Kontrola działa co tydzień w GitHub Actions. Od `dev.40` obejmuje też pakiety Hyprlanda z oficjalnego drzewa. Osobne repozytorium Hyprlanda sprawdza `tools/resolve-hyprland.py`.
 
 Wraz z wiekiem przypięć rośnie liczba kompilacji. Miesięczne drzewo wymagało dla Plazmy 106 kompilacji, a odświeżone w `dev.36` tylko 12. Regularne odświeżanie przypięć pozostaje warunkiem wydania 1.0. Procedura:
 

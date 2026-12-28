@@ -77,7 +77,7 @@ media-video/wireplumber::gentoo
 media-sound/pavucontrol::gentoo
 net-misc/networkmanager::gentoo
 gnome-extra/nm-applet::gentoo
-gui-apps/foot::gentoo
+gui-terms/foot::gentoo
 x11-misc/rofi::gentoo
 gui-apps/mako::gentoo
 gui-apps/waybar::gentoo

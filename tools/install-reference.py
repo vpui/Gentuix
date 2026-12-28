@@ -17,6 +17,12 @@ from pathlib import Path
 from runpy import run_path
 from uuid import uuid4
 
+from reference_boot import (
+    ENCRYPTION_CHOICES, SECURE_BOOT_CHOICES, build_encrypted_initramfs, check_choices, check_live_encryption,
+    check_packages,
+    encrypt_partition, encryption_arguments, grub_config, install_bios_loader, install_uefi_loader, live_firmware,
+    open_encrypted, partition_index, partition_script, schedule, sign_boot_files, storage_sizes, valid_passphrase,
+)
 from reference_hardware import (HARDWARE_PROFILES, graphics_adapters, licenses, nvidia_branch, required_files,
                                 select)
 from reference_profiles import (CONSOLE_PROFILE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_PROFILE,
@@ -38,13 +44,6 @@ from reference_wizard import (
 VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
 CONSOLE_MATERIAL = online_material("none", "systemd")
 HYPRLAND_VARIANT = "sddm-uwsm-vmsvga"
-ESP = 512 * MIB
-SCHEDULE = (
-    "verify_stage3_signature", "verify_staged_packages_and_boot_files",
-    "authorize_current_disk", "replace_gpt", "format_esp", "format_root",
-    "extract_prepared_system", "configure_locale_accounts_network",
-    "install_uefi_fallback", "verify_target_and_unmount",
-)
 
 
 def pairs(fields):
@@ -332,7 +331,9 @@ def make_plan(args, material, disk):
     if getattr(args, "init", init) != init:
         raise Refusal("The selected init differs from the verified preparation result.")
     configuration = {
-        "architecture": "x86_64", "firmware": "uefi", "partitioning": "whole_disk",
+        "architecture": "x86_64", "firmware": getattr(args, "firmware", None) or live_firmware(),
+        "disk_encryption": getattr(args, "disk_encryption", "none"),
+        "secure_boot": getattr(args, "secure_boot", "disabled"), "partitioning": "whole_disk",
         "partition_table": "gpt", "filesystem": "ext4", "init": init,
         "libc": "glibc", "profile": profile,
         **desktop,
@@ -345,17 +346,20 @@ def make_plan(args, material, disk):
         if hasattr(args, field):
             configuration[field] = getattr(args, field)
     valid_preferences(configuration)
+    check_choices(configuration, desktop.get("hardware_profile"))
+    check_packages(configuration, material["dependency_resolution"])
     tree = material["system_tree"]
     installed = int(tree["installed_bytes"])
-    minimum = max(4 * GIB, ESP + installed + max(2 * GIB, installed // 4) + 4 * MIB)
+    sizes, overhead = storage_sizes(configuration)
+    minimum = max(4 * GIB, overhead + installed + max(2 * GIB, installed // 4) + 4 * MIB)
     return {
         "schema_version": 2, "state": "prepared", "installer_version": VERSION,
         "configuration": configuration, "target": disk,
-        "storage": {"esp_bytes": ESP, "minimum_target_bytes": minimum,
+        "storage": {**sizes, "minimum_target_bytes": minimum,
                     "minimum_workspace_bytes": 64 * MIB, "minimum_ram_bytes": 1024 * MIB},
         "artifacts": {"stage3": material["stage3"], "system_tree": tree},
         "dependency_resolution": material["dependency_resolution"], "boot": material["boot"],
-        "operations": list(SCHEDULE), "nonce": os.urandom(16).hex(),
+        "operations": schedule(configuration), "nonce": os.urandom(16).hex(),
     }
 
 
@@ -373,6 +377,7 @@ def facts_for(workspace, material, target, *, exclusive):
     vfs = os.statvfs(workspace)
     tree = material["system_tree"]
     return {
+        "boot_firmware": live_firmware(),
         "virtual_machine": reference_vm(), "physical_machine_authorized": physical_machine(),
         "live_origin_protected": True, "target_idle": True,
         "target_exclusive": exclusive, "boot_chain_verified": True,
@@ -416,11 +421,11 @@ def stage(log, name, action, report):
     mark("done")
 
 
-def partition(disk, expected):
+def partition(disk, expected, configuration):
     logical = read(sys_block(expected["device_number"]) / "queue/logical_block_size")
     if logical != "512":
         raise Refusal("The reference GPT layout requires 512-byte logical sectors.")
-    layout = f"label: gpt\nunit: sectors\n\nstart=2048,size={ESP // 512},type=U\nstart={2048 + ESP // 512},type=L\n"
+    layout = partition_script(configuration)
     descriptor = disk.fileno()
     pinned = f"/proc/self/fd/{descriptor}"
     # sfdisk's initial BLKRRPART conflicts with the worker's own exclusive
@@ -599,16 +604,23 @@ def configure_openrc_console(root, tty_keymap, locale_settings):
     run("chroot", str(root), "rc-update", "add", "dhcpcd", "default")
 
 
-def configure(root, configuration, root_uuid, esp_uuid, password):
+def console_keymap(configuration):
+    return configuration.get("console_keymap", "pl" if configuration["system_language"].startswith("pl") else "us")
+
+
+def configure(root, configuration, volumes, password):
     language, zone = configuration["system_language"], configuration["timezone"]
     desktop = configuration.get("desktop_profile", "none")
     init = material_init(configuration, desktop)
     hardware = configuration.get("hardware_profile")
     polish = language.startswith("pl")
     region = configuration.get("regional_formats", language)
-    tty_keymap = configuration.get("console_keymap", "pl" if polish else "us")
+    tty_keymap = console_keymap(configuration)
     layouts = configuration.get("graphical_keymaps", "pl,us" if polish else "us")
-    write_target(root / "etc/fstab", f"UUID={root_uuid} / ext4 defaults 0 1\nUUID={esp_uuid} /efi vfat umask=0077 0 2\n")
+    entries = [("root", "/", "ext4 defaults 0 1"), ("boot", "/boot", "ext4 defaults 0 2"),
+               ("esp", "/efi", "vfat umask=0077 0 2")]
+    write_target(root / "etc/fstab", "".join(
+        f"UUID={volumes[name]} {point} {options}\n" for name, point, options in entries if name in volumes))
     write_target(root / "etc/hostname", configuration["hostname"] + "\n")
     # The shared stage3 must not supply the installed system's identity.
     write_target(root / "etc/machine-id", uuid4().hex + "\n", 0o444)
@@ -693,68 +705,110 @@ def mount_runtime(root, scope):
         scope.callback(unmount_owned, destination, number)
 
 
-def install_grub(root, boot, root_uuid, hardware=None):
-    # The reference VM records its boot on a serial port. A real computer shows messages on the screen.
-    console = "console=tty0" if hardware else "console=tty0 console=ttyS0,115200n8"
-    run("chroot", str(root), "grub-install", "--target=x86_64-efi", "--efi-directory=/efi",
-        "--boot-directory=/boot", "--bootloader-id=Gentoo", "--removable", "--no-nvram")
-    config = root / "boot/grub/grub.cfg"
-    write_target(config, "set timeout=3\nset default=0\n"
-                 "menuentry 'Gentoo Linux (reference)' {\n"
-                 f"    search --no-floppy --fs-uuid --set=root {root_uuid}\n"
-                 f"    linux /{boot['kernel']} root=UUID={root_uuid} ro {console}\n"
-                 f"    initrd /{boot['initramfs']}\n"
-                 "}\n")
-    efi = root / "efi/EFI/BOOT/BOOTX64.EFI"
-    if not efi.is_file() or efi.stat().st_size == 0:
-        raise Refusal("The removable UEFI bootloader file is missing.")
+def install_loader(root, plan, volumes):
+    configuration, boot = plan["configuration"], plan["boot"]
+    if configuration["firmware"] == "uefi":
+        install_uefi_loader(root)
+    else:
+        install_bios_loader(root, plan["target"])
+    arguments = encryption_arguments(volumes["luks"], console_keymap(configuration)) if "luks" in volumes else ""
+    write_target(root / "boot/grub/grub.cfg", grub_config(
+        boot, volumes["root"], boot_uuid=volumes.get("boot"), arguments=arguments,
+        hardware=configuration.get("hardware_profile")))
 
 
-def perform(args, workspace, plan, archive, target_fd, digest, password, report):
-    target = plan["target"]
+def format_partition(args, workspace, target, index, action):
+    """Recheck the whole disk, then let one action write to one of its partitions."""
+    current, fd = identity(args.target, workspace)
+    os.close(fd)
+    assert_same(target, current, layout=False)
+    _, fd, _ = open_partition(target, index)
+    try:
+        action(fd)
+    finally:
+        os.close(fd)
+
+
+def make_filesystem(*command):
+    return lambda fd: run(*command, f"/proc/self/fd/{fd}", pass_fds=(fd,))
+
+
+def closed_partition(target, index):
+    path, fd, number = open_partition(target, index)
+    os.close(fd)
+    return path, number
+
+
+def perform(args, workspace, plan, archive, target_fd, digest, password, report, passphrase=None):
+    target, configuration = plan["target"], plan["configuration"]
+    encrypted = configuration["disk_encryption"] == "luks2"
+    uefi = configuration["firmware"] == "uefi"
+    root_index = partition_index(configuration, "root")
+    ext4 = ("mkfs.ext4", "-L", "GENTOO")
     journal = workspace / ("journal-" + digest + ".jsonl")
     with ExitStack() as stack:
         disk = stack.enter_context(os.fdopen(target_fd, "rb", buffering=0))
         seal_file(journal, b"")
         log = stack.enter_context(journal.open("a", encoding="utf-8"))
-        stage(log, "replace_gpt", lambda: partition(disk, target), report)
-        for idx, name, command in (
-            (1, "format_esp", ("mkfs.vfat", "-F", "32", "-n", "GENTOOEFI")),
-            (2, "format_root", ("mkfs.ext4", "-L", "GENTOO")),
-        ):
-            current, fd = identity(args.target, workspace)
-            os.close(fd)
-            assert_same(target, current, layout=False)
-            path, fd, number = open_partition(target, idx)
-            try:
-                stage(log, name, lambda: run(*command, f"/proc/self/fd/{fd}", pass_fds=(fd,)), report)
-            finally:
-                os.close(fd)
+
+        def write(name, role, action):
+            stage(log, name, lambda: format_partition(
+                args, workspace, target, partition_index(configuration, role), action), report)
+
+        stage(log, "replace_gpt", lambda: partition(disk, target, configuration), report)
+        if uefi:
+            write("format_esp", "esp", make_filesystem("mkfs.vfat", "-F", "32", "-n", "GENTOOEFI"))
+        if encrypted:
+            write("format_boot", "boot", make_filesystem("mkfs.ext4", "-L", "GENTOO_BOOT"))
+            write("encrypt_root", "root", lambda fd: encrypt_partition(fd, passphrase))
+        else:
+            write("format_root", "root", make_filesystem(*ext4))
         root = Path(tempfile.mkdtemp(prefix=".install-", dir=workspace))
         try:
-            fs, fsfd, fs_number = open_partition(target, 2)
-            os.close(fsfd)
-            esp, espfd, esp_number = open_partition(target, 1)
-            os.close(espfd)
             with ExitStack() as mounts_owned:
-                root_uuid = uuid_of(fs, "ext4")
-                esp_uuid = uuid_of(esp, "vfat")
-                mount_partition(root, fs, fs_number, mounts_owned)
+                volumes = {}
+                filesystem, number = closed_partition(target, root_index)
+                if encrypted:
+                    volumes["luks"] = uuid_of(filesystem, "crypto_LUKS")
+                    filesystem, number = open_encrypted(filesystem, number, "gentuix-" + digest[:12], passphrase,
+                                                        mounts_owned)
+                    stage(log, "format_root", lambda: run(*ext4, str(filesystem)), report)
+                volumes["root"] = uuid_of(filesystem, "ext4")
+                mount_partition(root, filesystem, number, mounts_owned)
+                if encrypted:
+                    # The archive fills this partition with the kernel and GRUB files.
+                    boot, boot_number = closed_partition(target, partition_index(configuration, "boot"))
+                    volumes["boot"] = uuid_of(boot, "ext4")
+                    (root / "boot").mkdir()
+                    mount_partition(root / "boot", boot, boot_number, mounts_owned)
                 archive.seek(0)
                 stage(log, "extract_prepared_system", lambda: run(
                     "tar", "--extract", "--file", f"/proc/self/fd/{archive.fileno()}",
                     "--directory", str(root), "--numeric-owner", "--same-permissions",
                     "--xattrs", "--xattrs-include=*", "--acls", pass_fds=(archive.fileno(),)), report)
-                (root / "efi").mkdir(exist_ok=True)
-                mount_partition(root / "efi", esp, esp_number, mounts_owned)
+                if uefi:
+                    esp, esp_number = closed_partition(target, partition_index(configuration, "esp"))
+                    volumes["esp"] = uuid_of(esp, "vfat")
+                    (root / "efi").mkdir(exist_ok=True)
+                    mount_partition(root / "efi", esp, esp_number, mounts_owned)
                 with ExitStack() as runtime:
                     mount_runtime(root, runtime)
                     stage(log, "configure_locale_accounts_network", lambda: configure(
-                        root, plan["configuration"], root_uuid, esp_uuid, password), report)
-                    stage(log, "install_uefi_fallback", lambda: install_grub(
-                        root, plan["boot"], root_uuid, plan["configuration"].get("hardware_profile")), report)
+                        root, configuration, volumes, password), report)
+                    if encrypted:
+                        stage(log, "build_encrypted_initramfs", lambda: build_encrypted_initramfs(
+                            root, plan["boot"], volumes["luks"], console_keymap(configuration)), report)
+                    stage(log, "install_uefi_fallback" if uefi else "install_bios_loader",
+                          lambda: install_loader(root, plan, volumes), report)
+                    if configuration["secure_boot"] == "shim":
+                        stage(log, "sign_boot_files", lambda: sign_boot_files(
+                            root, plan["boot"], configuration["hostname"], volumes.get("boot", volumes["root"]),
+                            separate_boot=encrypted), report)
                 stage(log, "sync_target", lambda: run("sync", "-f", str(root)), report)
-                stage(log, "sync_efi", lambda: run("sync", "-f", str(root / "efi")), report)
+                if encrypted:
+                    stage(log, "sync_boot", lambda: run("sync", "-f", str(root / "boot")), report)
+                if uefi:
+                    stage(log, "sync_efi", lambda: run("sync", "-f", str(root / "efi")), report)
             stage(log, "verify_target_and_unmount", root.rmdir, report)
         except BaseException:
             # Retain the work path for diagnosis; never recursively delete a
@@ -813,7 +867,10 @@ def valid_password(password):
         raise Refusal("The account password must be valid UTF-8.") from error
 
 
-def apply_plan(args, workspace, material, plan, payload, archive, digest, password, report):
+def apply_plan(args, workspace, material, plan, payload, archive, digest, password, report, passphrase=None):
+    if plan["configuration"]["disk_encryption"] == "luks2":
+        valid_passphrase(passphrase)
+        check_live_encryption()
     os.unshare(os.CLONE_NEWNS)
     run("mount", "--make-rprivate", "/")
     current, fd = identity(args.target, workspace, exclusive=True)
@@ -826,7 +883,7 @@ def apply_plan(args, workspace, material, plan, payload, archive, digest, passwo
     except BaseException:
         os.close(fd)
         raise
-    perform(args, workspace, plan, archive, fd, digest, password, report)
+    perform(args, workspace, plan, archive, fd, digest, password, report, passphrase)
     marker.unlink()
     sync_directory(workspace)
     print("Filesystem installation finished. Boot from the target after detaching the ISOs.", flush=True)
@@ -873,6 +930,9 @@ def wizard_session(connection, args, workspace, authorized_disk):
             if getattr(args, "prepare_console", False):
                 desktop = selected.desktop_profile
                 hardware = select(selected.graphics_driver, graphics_adapters(), physical=physical_machine())
+                check_choices(vars(selected), hardware)
+                if selected.disk_encryption == "luks2":
+                    check_live_encryption()
                 name = online_material(desktop, selected.init, hardware)
                 if name is None:
                     raise Refusal("The selected profile has no automatic preparation for these graphics drivers. "
@@ -888,6 +948,7 @@ def wizard_session(connection, args, workspace, authorized_disk):
                                              desktop=desktop, init=selected.init, hardware=hardware)
             elif selected.graphics_driver != "auto":
                 raise Refusal("The prepared Hyprland reference supports only the automatic graphics drivers.")
+            check_choices(vars(selected), hardware)
             if not report("verifying"):
                 return False
             material, archive = resolve_material(args, workspace, stack)
@@ -901,8 +962,9 @@ def wizard_session(connection, args, workspace, authorized_disk):
             if not report("plan", digest=digest, plan=payload.decode("utf-8")):
                 return False
             connection.settimeout(APPROVAL_SECONDS)
+            secrets = {"password"} | ({"disk_passphrase"} if selected.disk_encryption == "luks2" else set())
             try:
-                approval = receive(stream, read_json, "approve", {"digest", "password"})
+                approval = receive(stream, read_json, "approve", {"digest", *secrets})
             except TimeoutError:
                 connection.settimeout(1)
                 report("expired")
@@ -912,12 +974,15 @@ def wizard_session(connection, args, workspace, authorized_disk):
             if approval["digest"] != digest:
                 raise Refusal("Approval did not match this connection's current plan.")
             valid_password(approval["password"])
+            if "disk_passphrase" in secrets:
+                valid_passphrase(approval["disk_passphrase"])
             connection.settimeout(1)
             lock_plan(stack, workspace, disk, digest)
             seal_file(workspace / ("wizard-plan-" + digest + ".json"), payload)
             attempted = True
             report("accepted", digest=digest)
-            apply_plan(args, workspace, material, plan, payload, archive, digest, approval.pop("password"), report)
+            apply_plan(args, workspace, material, plan, payload, archive, digest, approval.pop("password"), report,
+                       approval.pop("disk_passphrase", None))
             report("finished", digest=digest)
     except WORKER_ERRORS as error:
         connection.settimeout(1)
@@ -945,6 +1010,8 @@ def main():
     parser.add_argument("--account", default="gentoo")
     parser.add_argument("--system-language", default="en_US.UTF-8")
     parser.add_argument("--timezone", default="UTC")
+    parser.add_argument("--disk-encryption", choices=ENCRYPTION_CHOICES, default="none")
+    parser.add_argument("--secure-boot", choices=SECURE_BOOT_CHOICES, default="disabled")
     args = parser.parse_args()
     if args.prepare_console and (args.action != "serve" or args.material != CONSOLE_MATERIAL):
         parser.error("--prepare-console requires serve with the default reference material.")
@@ -1000,7 +1067,7 @@ def main():
             raise Refusal("The plan desktop differs from the verified preparation result.")
         if plan["configuration"].get("init") != material_init(material, prepared_desktop["desktop_profile"]):
             raise Refusal("The plan init differs from the verified preparation result.")
-        if plan["operations"] != list(SCHEDULE) or plan["boot"] != material["boot"]:
+        if plan["operations"] != schedule(plan["configuration"]) or plan["boot"] != material["boot"]:
             raise Refusal("The plan changed its boot inputs or execution schedule.")
         if plan["artifacts"] != {"stage3": material["stage3"], "system_tree": material["system_tree"]} \
            or plan["dependency_resolution"] != material["dependency_resolution"]:
@@ -1018,8 +1085,14 @@ def main():
         valid_password(password)
         if password != getpass.getpass("Repeat the password: "):
             raise Refusal("The password confirmation differs.")
+        passphrase = None
+        if plan["configuration"]["disk_encryption"] == "luks2":
+            passphrase = getpass.getpass("Disk passphrase: ")
+            valid_passphrase(passphrase)
+            if passphrase != getpass.getpass("Repeat the disk passphrase: "):
+                raise Refusal("The disk passphrase confirmation differs.")
         apply_plan(args, workspace, material, plan, payload, archive, digest, password,
-                   lambda *_args, **_details: None)
+                   lambda *_args, **_details: None, passphrase)
 
 
 if __name__ == "__main__":

@@ -89,6 +89,8 @@ def preflight(target, workspace_uuid, prepare_console=False):
         raise Refusal("Run the Minimal reference launch from the guest administrator console.")
     if Path("/sys/class/dmi/id/product_name").read_text().strip() != "VirtualBox":
         raise Refusal("The Minimal reference launch requires VirtualBox.")
+    if not Path("/sys/firmware/efi").is_dir():
+        raise Refusal("The Minimal graphical launch requires UEFI.")
     check_fixture()
     protect_live(mounts())
     tools = WORKER_TOOLS + (("curl", "git", "gzip", "unshare", "du") if prepare_console else ())

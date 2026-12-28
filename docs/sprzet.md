@@ -45,7 +45,7 @@ Aby sprawdzić komputer bez zmian na dysku, uruchom LiveGUI i z katalogu pakietu
 
 Wymagania:
 
-- procesor x86-64, rozruch UEFI i wyłączony Secure Boot,
+- procesor x86-64, rozruch UEFI albo BIOS i Secure Boot wyłączony na czas instalacji. [Szyfrowanie, BIOS i Secure Boot](rozruch-i-szyfrowanie.md),
 - oficjalne Gentoo LiveGUI amd64 z płyty lub zapisane bezpośrednio na nośniku USB. Ventoy i kopiowanie systemu live do RAM nie są obsługiwane,
 - dysk docelowy SATA lub NVMe z sektorem logicznym 512 B i numerem seryjnym albo WWN,
 - osobny dysk z systemem plików ext4, co najmniej 40 GiB, na materiały robocze,
@@ -65,13 +65,13 @@ python3 -EsB tools/install-reference.py serve --prepare-console --physical-machi
 4. Jako użytkownik LiveGUI uruchom `./gentoo-installer --wizard`. Wybierz sterowniki, pulpit, konto i ten sam dysk, a następnie **Przygotuj instalację**.
 5. Przed zatwierdzeniem porównaj identyfikator dysku w planie. Po zakończeniu wyłącz komputer i odłącz nośnik live oraz dysk roboczy.
 
-Wykonawca chroni cały nośnik USB, z którego działa system live, oraz wszystkie zamontowane dyski. Instaluje GRUB w ścieżce zapasowej UEFI `EFI/BOOT/BOOTX64.EFI` i nie zmienia wpisów rozruchowych w firmware. Jeżeli komputer uruchamia inny dysk, wybierz nowy dysk w menu rozruchu.
+Wykonawca chroni cały nośnik USB, z którego działa system live, oraz wszystkie zamontowane dyski. W trybie UEFI instaluje GRUB w ścieżce zapasowej `EFI/BOOT/BOOTX64.EFI` i nie zmienia wpisów rozruchowych w firmware. Jeżeli komputer uruchamia inny dysk, wybierz nowy dysk w menu rozruchu.
 
 ## Ograniczenia
 
 - Hyprland i konsola OpenRC nie mają jeszcze profilu sprzętowego. Wariant bez pulpitu obsługuje sieć przewodową przez DHCP.
 - Własnościowy sterownik NVIDIA wymaga pulpitu. Moduł jądra jest budowany podczas przygotowania systemu.
-- Secure Boot, BIOS, sektory logiczne 4096 B, szyfrowanie i zachowanie istniejących partycji nadal wymagają osobnych prac. [Kryteria 1.0](stabilne-wydanie.md)
+- Sektory logiczne 4096 B i zachowanie istniejących partycji nadal wymagają osobnych prac. [Kryteria 1.0](stabilne-wydanie.md)
 
 ## Zakres sprawdzenia
 

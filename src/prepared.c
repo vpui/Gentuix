@@ -140,6 +140,7 @@ gboolean prepared_facts_read(struct json_object *object, PreparedFacts *facts, G
 #define TEXT(key) .key = string_member(object, #key)
 #define BYTES(key) .key = positive_member(object, #key)
     *facts = (PreparedFacts) {
+        TEXT(boot_firmware),
         EVIDENCE(virtual_machine), EVIDENCE(physical_machine_authorized),
         EVIDENCE(live_origin_protected), EVIDENCE(target_idle),
         EVIDENCE(target_exclusive), EVIDENCE(boot_chain_verified), TEXT(target_stable_id),
@@ -255,6 +256,31 @@ static gboolean hardware_configuration_valid(struct json_object *configuration)
            !(hardware->driver && member_is(configuration, "desktop_profile", "none"));
 }
 
+static gboolean uefi_boot(struct json_object *configuration)
+{
+    return member_is(configuration, "firmware", "uefi");
+}
+
+static gboolean encrypted_root(struct json_object *configuration)
+{
+    return member_is(configuration, "disk_encryption", "luks2");
+}
+
+static gboolean signed_boot(struct json_object *configuration)
+{
+    return member_is(configuration, "secure_boot", "shim");
+}
+
+static gboolean boot_configuration_valid(struct json_object *configuration)
+{
+    const HardwarePolicy *hardware = hardware_policy(configuration);
+    return (uefi_boot(configuration) || member_is(configuration, "firmware", "bios")) &&
+           (encrypted_root(configuration) || member_is(configuration, "disk_encryption", "none")) &&
+           /* The proprietary modules are not signed. Secure Boot has not been qualified with them. */
+           (signed_boot(configuration) ? uefi_boot(configuration) && hardware && !hardware->driver :
+                                         member_is(configuration, "secure_boot", "disabled"));
+}
+
 /* The reference variants name their VMSVGA renderer. Hardware profiles run the same session without it. */
 static gboolean variant_is(struct json_object *configuration, const char *session)
 {
@@ -269,16 +295,17 @@ static gboolean supported_configuration(struct json_object *configuration)
         "libc", "desktop_profile", "profile", "bootloader", "kernel", "initramfs",
         "package_mode", "stability", "licenses", "hostname", "account",
         "system_language", "timezone", "desktop_variant", "regional_formats", "console_keymap",
-        "graphical_keymaps", "hardware_profile", NULL
+        "graphical_keymaps", "hardware_profile", "disk_encryption", "secure_boot", NULL
     };
     const char *const reference[][2] = {
-        {"architecture", "x86_64"}, {"firmware", "uefi"}, {"partitioning", "whole_disk"},
+        {"architecture", "x86_64"}, {"partitioning", "whole_disk"},
         {"partition_table", "gpt"}, {"filesystem", "ext4"},
         {"libc", "glibc"},
         {"initramfs", "dracut"},
     };
 
-    if (!fields_allowed(configuration, fields) || !hardware_configuration_valid(configuration))
+    if (!fields_allowed(configuration, fields) || !hardware_configuration_valid(configuration) ||
+        !boot_configuration_valid(configuration))
         return FALSE;
     for (guint i = 0; i < G_N_ELEMENTS(reference); ++i)
         if (!member_is(configuration, reference[i][0], reference[i][1]))
@@ -330,12 +357,30 @@ static gboolean boot_plan_supported(struct json_object *plan)
     const char *const boot_fields[] = {
         "version", "kernel", "initramfs", "loader", "kernel_sha256", "initramfs_sha256", NULL
     };
-    const char *const stages[] = {
-        "verify_stage3_signature", "verify_staged_packages_and_boot_files",
-        "authorize_current_disk", "replace_gpt", "format_esp", "format_root",
-        "extract_prepared_system", "configure_locale_accounts_network",
-        "install_uefi_fallback", "verify_target_and_unmount",
-    };
+    struct json_object *configuration = member(plan, "configuration");
+    gboolean uefi = uefi_boot(configuration);
+    gboolean encrypted = encrypted_root(configuration);
+    const char *stages[16];
+    guint count = 0;
+    stages[count++] = "verify_stage3_signature";
+    stages[count++] = "verify_staged_packages_and_boot_files";
+    stages[count++] = "authorize_current_disk";
+    stages[count++] = "replace_gpt";
+    if (uefi)
+        stages[count++] = "format_esp";
+    if (encrypted) {
+        stages[count++] = "format_boot";
+        stages[count++] = "encrypt_root";
+    }
+    stages[count++] = "format_root";
+    stages[count++] = "extract_prepared_system";
+    stages[count++] = "configure_locale_accounts_network";
+    if (encrypted)
+        stages[count++] = "build_encrypted_initramfs";
+    stages[count++] = uefi ? "install_uefi_fallback" : "install_bios_loader";
+    if (signed_boot(configuration))
+        stages[count++] = "sign_boot_files";
+    stages[count++] = "verify_target_and_unmount";
     struct json_object *boot = member(plan, "boot");
     struct json_object *operations = member(plan, "operations");
 
@@ -346,7 +391,7 @@ static gboolean boot_plan_supported(struct json_object *plan)
         !(member_is(boot, "loader", "grub") || member_is(boot, "loader", "grub-efi")) ||
         !lowercase_hex(string_member(plan, "nonce"), 32) ||
         !json_object_is_type(operations, json_type_array) ||
-        json_object_array_length(operations) != G_N_ELEMENTS(stages))
+        json_object_array_length(operations) != count)
         return FALSE;
 
     const char *version = string_member(boot, "version");
@@ -355,7 +400,7 @@ static gboolean boot_plan_supported(struct json_object *plan)
     if (!member_is(boot, "kernel", kernel) || !member_is(boot, "initramfs", initramfs))
         return FALSE;
 
-    for (guint i = 0; i < G_N_ELEMENTS(stages); ++i) {
+    for (guint i = 0; i < count; ++i) {
         struct json_object *stage = json_object_array_get_idx(operations, i);
         if (!json_object_is_type(stage, json_type_string) ||
             json_object_get_string_len(stage) != (int)strlen(stages[i]) ||
@@ -434,21 +479,28 @@ static gboolean artifacts_verified(struct json_object *artifacts, struct json_ob
            digest_matches(string_member(tree, "sha256"), facts->verified_system_tree_sha256);
 }
 
-static gboolean resources_available(struct json_object *storage, const PreparedFacts *facts)
+static gboolean resources_available(struct json_object *storage, struct json_object *configuration,
+                                    const PreparedFacts *facts)
 {
     const char *const fields[] = {
-        "esp_bytes", "minimum_target_bytes", "minimum_workspace_bytes", "minimum_ram_bytes", NULL
+        "minimum_target_bytes", "minimum_workspace_bytes", "minimum_ram_bytes",
+        uefi_boot(configuration) ? "esp_bytes" : "bios_boot_bytes",
+        encrypted_root(configuration) ? "boot_bytes" : NULL, NULL
     };
-    guint64 esp_bytes = positive_member(storage, "esp_bytes");
+    guint64 loader_bytes = uefi_boot(configuration) ? 512 * MIB : MIB;
+    guint64 boot_bytes = encrypted_root(configuration) ? GIB : 0;
+    /* Partitions beside the root filesystem, and the LUKS2 header inside its partition. */
+    guint64 overhead = loader_bytes + (boot_bytes ? boot_bytes + 16 * MIB : 0);
     guint64 target_minimum = positive_member(storage, "minimum_target_bytes");
     guint64 workspace_minimum = positive_member(storage, "minimum_workspace_bytes");
     guint64 ram_minimum = positive_member(storage, "minimum_ram_bytes");
 
     guint64 reserve_bytes = MAX(2 * GIB, facts->verified_installed_bytes / 4) + 4 * MIB;
 
-    return fields_allowed(storage, fields) && esp_bytes == 512 * MIB &&
-           facts->verified_installed_bytes <= G_MAXINT64 - esp_bytes - reserve_bytes &&
-           target_minimum >= MAX(4 * GIB, esp_bytes + facts->verified_installed_bytes + reserve_bytes) &&
+    return fields_allowed(storage, fields) && positive_member(storage, fields[3]) == loader_bytes &&
+           (!boot_bytes || positive_member(storage, "boot_bytes") == boot_bytes) &&
+           facts->verified_installed_bytes <= G_MAXINT64 - overhead - reserve_bytes &&
+           target_minimum >= MAX(4 * GIB, overhead + facts->verified_installed_bytes + reserve_bytes) &&
            target_minimum <= facts->target_size_bytes && workspace_minimum >= 64 * MIB &&
            workspace_minimum <= facts->workspace_available_bytes && ram_minimum >= GIB &&
            ram_minimum <= facts->physical_ram_bytes;
@@ -477,7 +529,7 @@ static gboolean provenance_allowed(const char *mode, const char *source)
 
 static const char *const hyprland_exceptions[] = {
     "=dev-cpp/glaze-8.1.0::gentoo",
-    "=dev-cpp/sdbus-c++-2.3.1::gentoo",
+    "=dev-cpp/sdbus-c++-2.4.0::gentoo",
     "=dev-libs/hyprgraphics-0.6.0::hyproverlay",
     "=dev-libs/hyprland-protocols-0.8.0::hyproverlay",
     "=dev-libs/hyprlang-0.6.8::hyproverlay",
@@ -570,6 +622,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         g_hash_table_add(accepted, "=sys-firmware/intel-microcode-20261110_p20261111");
         g_hash_table_add(accepted, "=sys-firmware/sof-firmware-2026.09.2");
         g_hash_table_add(accepted, "=sys-kernel/linux-firmware-20261019");
+        g_hash_table_add(accepted, "=sys-fs/cryptsetup-2.8.8");
+        g_hash_table_add(accepted, "=sys-boot/shim-16.1_p7");
         if (hardware->driver)
             g_hash_table_add(accepted, (gpointer)hardware->driver);
     }
@@ -662,6 +716,7 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
     gboolean vmsvga_mesa = FALSE;
     gboolean vmsvga_polkit_agent = FALSE;
     gboolean openrc_package = FALSE;
+    gboolean cryptsetup = FALSE;
     const char *const entry_fields[] = {"atom", "source", "use", "repository", NULL};
 
     for (gsize i = 0; i < json_object_array_length(packages); ++i) {
@@ -688,6 +743,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
             (!hardware || g_strcmp0(atom, hardware->driver) ||
              !use_has_flag(use, "modules") || !use_has_flag(use, "dist-kernel")))
             return reject(error, PREPARED_POLICY, "The NVIDIA driver does not match the approved hardware profile.");
+        if (g_str_has_prefix(atom, "=sys-fs/cryptsetup-"))
+            cryptsetup = TRUE;
         if (openrc && g_str_has_prefix(atom, "=sys-apps/openrc-"))
             openrc_package = TRUE;
         if (openrc && g_str_equal(atom, "=sys-kernel/installkernel-68-r1") &&
@@ -775,6 +832,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         return reject(error, PREPARED_POLICY, online_desktop || hardware ?
                       "The verified closure is missing packages needed by the desktop session or its hardware." :
                       "An exception does not correspond to a package in the verified closure.");
+    if (encrypted_root(configuration) && !cryptsetup)
+        return reject(error, PREPARED_POLICY, "The package closure lacks cryptsetup for the encrypted root.");
     if (hyprland && !vmsvga_mesa)
         return reject(error, PREPARED_POLICY, "The package closure does not provide Mesa for VMSVGA and Wayland.");
     if (hyprland && !vmsvga_polkit_agent)
@@ -790,6 +849,8 @@ static const char *runtime_problem(const PreparedFacts *facts, struct json_objec
                    (facts->virtual_machine != PREPARED_NO || facts->physical_machine_authorized != PREPARED_YES ||
                     !hardware_policy(configuration))))
         return "The installer requires a positively identified VM, or an authorized machine with a hardware profile.";
+    if (!facts->boot_firmware || !member_is(configuration, "firmware", facts->boot_firmware))
+        return "The planned boot mode differs from the mode of the running live system.";
     if (facts->live_origin_protected == PREPARED_NO)
         return "The target conflicts with the protected live environment.";
     if (facts->live_origin_protected != PREPARED_YES)
@@ -833,7 +894,7 @@ gboolean prepared_plan_check(const char *payload, gsize length, const PreparedFa
         reject(error, PREPARED_CHANGED_TARGET, "The target is weakly identified or differs from the current snapshot.");
     else if (!artifacts_verified(member(root, "artifacts"), configuration, facts))
         reject(error, PREPARED_ARTIFACTS, "The authenticated stage3 or prepared system tree is missing or differs.");
-    else if (!resources_available(member(root, "storage"), facts))
+    else if (!resources_available(member(root, "storage"), configuration, facts))
         reject(error, PREPARED_RESOURCES, "The target disk, workspace, or memory is too small for this plan.");
     else if (closure_ready(configuration, member(root, "dependency_resolution"), facts, error)) {
         g_autofree char *digest = g_compute_checksum_for_data(G_CHECKSUM_SHA256,

@@ -21,6 +21,8 @@ BIOS_BOOT = MIB
 # The initramfs asks for the passphrase, so the kernel stays on an unencrypted partition.
 BOOT = GIB
 LUKS_HEADER = 16 * MIB
+# Without the device-mapper udev rules cryptsetup would wait forever.
+CRYPTSETUP_TIMEOUT = 300
 BIOS_BOOT_TYPE = "21686148-6449-6E6F-744E-656564454649"
 
 # Gentoo's ebuilds sign new kernels and boot loaders with this file when USE=secureboot is set.
@@ -137,7 +139,7 @@ def encrypt_partition(fd, passphrase):
     try:
         run("cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--label", "GENTOO_LUKS",
             "--key-file", "-", f"/proc/self/fd/{fd}", input=passphrase, pass_fds=(fd,),
-            capture=True, stderr=subprocess.PIPE)
+            timeout=CRYPTSETUP_TIMEOUT, capture=True, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as error:
         raise Refusal(f"Could not encrypt the root partition: {(error.stderr or '').strip()}") from None
 
@@ -149,7 +151,7 @@ def open_encrypted(path, number, name, passphrase, stack):
         raise Refusal("A mapped volume with the planned name already exists.")
     try:
         run("cryptsetup", "open", "--type", "luks2", "--key-file", "-", str(path), name, input=passphrase,
-            capture=True, stderr=subprocess.PIPE)
+            timeout=CRYPTSETUP_TIMEOUT, capture=True, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as error:
         raise Refusal(f"Could not open the encrypted root partition: {(error.stderr or '').strip()}") from None
     stack.callback(run, "cryptsetup", "close", name)

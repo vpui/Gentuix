@@ -276,7 +276,7 @@ static gboolean boot_configuration_valid(struct json_object *configuration)
     const HardwarePolicy *hardware = hardware_policy(configuration);
     return (uefi_boot(configuration) || member_is(configuration, "firmware", "bios")) &&
            (encrypted_root(configuration) || member_is(configuration, "disk_encryption", "none")) &&
-           /* The proprietary modules carry no signature that the kernel would accept. */
+           /* The proprietary modules are not signed. Secure Boot has not been qualified with them. */
            (signed_boot(configuration) ? uefi_boot(configuration) && hardware && !hardware->driver :
                                          member_is(configuration, "secure_boot", "disabled"));
 }
@@ -529,7 +529,7 @@ static gboolean provenance_allowed(const char *mode, const char *source)
 
 static const char *const hyprland_exceptions[] = {
     "=dev-cpp/glaze-8.1.0::gentoo",
-    "=dev-cpp/sdbus-c++-2.3.1::gentoo",
+    "=dev-cpp/sdbus-c++-2.4.0::gentoo",
     "=dev-libs/hyprgraphics-0.6.0::hyproverlay",
     "=dev-libs/hyprland-protocols-0.8.0::hyproverlay",
     "=dev-libs/hyprlang-0.6.8::hyproverlay",

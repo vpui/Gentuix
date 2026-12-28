@@ -18,7 +18,7 @@ FIXED_OPTIONS = {
     "desktop_profile": "hyprland", "init": "systemd", "libc": "glibc",
     "stage3": "auto", "portage_profile": "auto", "administrative_access": "enabled",
     "input_method": "none", "font_set": "noto", "partitioning": "whole_disk",
-    "filesystem": "ext4", "firmware": "uefi", "kernel": "gentoo-kernel-bin",
+    "filesystem": "ext4", "kernel": "gentoo-kernel-bin",
     "bootloader": "grub", "initramfs": "dracut", "package_mode": "prefer_binary",
     "additional_packages": "", "application_set": "none", "use_flags": "",
     "stability": "stable", "licenses": "@FREE", "build_parameters": "",
@@ -30,7 +30,7 @@ FIXED_OPTIONS = {
 }
 PREFERENCES = {
     "hostname", "account", "system_language", "regional_formats", "console_keymap",
-    "graphical_keymaps", "timezone", "graphics_driver",
+    "graphical_keymaps", "timezone", "graphics_driver", "firmware", "disk_encryption", "secure_boot",
 }
 
 

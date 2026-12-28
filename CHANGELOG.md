@@ -2,6 +2,10 @@
 
 ## Development
 
+- Local `0.3.2-dev.38` adds three choices to the wizard: LUKS2 encryption of the system partition, BIOS boot, and Secure Boot through the signed shim. The plan names the extra partitions and steps, and the C gate checks them against the boot mode of the running computer. A plan without the requested encryption never reaches the approval form. [Guide and results](docs/rozruch-i-szyfrowanie.md)
+- A real Gentoo with Xfce was installed three times on an emulated computer with an NVMe disk: UEFI with encryption and active Secure Boot, BIOS with encryption, and plain UEFI. Each installation booted from that disk alone to LightDM with no failed services. Encryption from the official LiveGUI and any physical computer are still untested.
+- Hardware profiles now contain cryptsetup 2.8.8 and shim 16.1_p7. Gentoo masks shim 16.1_p8 because its vendor withdrew it. Systems prepared for hardware profiles by earlier versions stay in the workspace and are not reused.
+- The Hyprland recipe follows sdbus-c++ 2.4.0, because the pinned Gentoo tree no longer has 2.3.1. Its preparation on this tree is still untested.
 - Local `0.3.2-dev.37` keeps a prepared plan open for 12 hours. Earlier builds dropped it after 20 minutes without telling the window, so approving it later ended in a message about a lost connection. The window now reports an expired plan or a stopped worker at once and says that nothing was written to the disk.
 - Local `0.3.2-dev.36` installed KDE Plasma from official Minimal `20261220` on an empty VirtualBox disk. The runtime was assembled over the network, and the Polish wizard opened after kexec. The system booted from that disk alone, and the Wayland session showed the panel and wallpaper. No system or user service failed. [Results](docs/sprzet.md#wersje-gentoo-z-grudnia-2026)
 - Local `0.3.2-dev.36` moves every profile to the stage3 of 20 December 2026 and to one Gentoo tree, `f5a036f` of 27 December. The kernel is 6.18.68, GNOME 50.5, NVIDIA 580.196.11 and 595.112.13, and Intel microcode 20261110. Source builds for Plasma in a virtual machine drop from 106 to 12, and GNOME no longer builds WebKitGTK.

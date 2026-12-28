@@ -105,6 +105,6 @@ Miękki restart z tego samego VDI zmienił identyfikator rozruchu z `c39ce163-84
 | LiveGUI i Hyprland w QEMU z virtio-gpu/virgl | Zaplanowany. Wymaga rozwiązania pakietów z `VIDEO_CARDS=virgl`, adaptera, testów KMS/EGL i sesji. |
 | Oficjalny Minimal z drugim jądrem i runtime | Eksperymentalny. Kwalifikacja 0.3.0 potwierdziła przejście do drugiego kernela, konsolę, urządzenia i DHCP. [Późniejsze próby](minimal.md#start-graficzny-031-dev1-z-przypiętego-minimal). |
 | VirtualBox VMSVGA z 3D | Eksperymentalny. Zaobserwowano zatrzymanie obrazu i awarię agenta polkit. Wariant programowy bez 3D ma odrębne wyniki. [Raport GPU](hyprland-vm.md#wykonanie-instalacji) |
-| Inne pulpity, OpenRC, BIOS, Secure Boot, instalacja wyłącznie z binarek, inne układy dysku i sprzęt fizyczny | Zaplanowane oddzielnie. Wymagania i kryteria odbioru pozostają w [katalogu funkcji](katalog.md). |
+| Inne pulpity, OpenRC, BIOS i Secure Boot ([nowsze próby w QEMU](rozruch-i-szyfrowanie.md)), instalacja wyłącznie z binarek, inne układy dysku i sprzęt fizyczny | Zaplanowane oddzielnie. Wymagania i kryteria odbioru pozostają w [katalogu funkcji](katalog.md). |
 
 Wszystkie powyższe wyniki dotyczą VM. Testy z wirtualnym audio i Ethernetem nie kwalifikują fizycznego mikrofonu, Wi-Fi ani urządzeń wejściowych i GPU innych niż wskazane w protokole.

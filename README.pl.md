@@ -52,7 +52,7 @@ Publiczne polecenie sprawdzono na obu obrazach. W próbie Minimal użyto UEFI, V
 
 Przenieś archiwum, plik SHA-256 i podpis z `dist/` do środowiska live. Weryfikuj podpis zaufanym publicznym kluczem wydawcy oraz pełnym odciskiem uzyskanym niezależnie od plików do pobrania. Narzędzie `tools/release-signature.sh` uruchamiaj z zaufanych źródeł. Lokalny klucz QA służy wyłącznie do odtworzenia prób opisanych w macierzy. Użyj nazwy faktycznie zbudowanego archiwum. Poniższe polecenia pokazują nazwę bieżącej wersji lokalnej.
 
-    archive=gentoo-installer-0.3.2-dev.37-linux-x86_64.tar.gz
+    archive=gentoo-installer-0.3.2-dev.38-linux-x86_64.tar.gz
     sh /ścieżka/do/zaufanego/release-signature.sh verify "$KEYRING" "$SIGNING_FINGERPRINT" "$archive" &&
     tar -xzf "$archive" &&
     cd "${archive%.tar.gz}" &&

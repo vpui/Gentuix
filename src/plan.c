@@ -62,9 +62,13 @@ static void add_operations(struct json_object *root, const InstallConfig *config
     const char *layout = config_get(config, OPT_LAYOUT);
     if (g_str_equal(layout, "whole_disk")) {
         json_object_array_add(operations, json_object_new_string("erase_partition_table"));
-        if (g_str_equal(config_get(config, OPT_FIRMWARE), "uefi")) {
-            json_object_array_add(operations, json_object_new_string("create_gpt"));
-            json_object_array_add(operations, json_object_new_string("create_efi_system_partition"));
+        json_object_array_add(operations, json_object_new_string("create_gpt"));
+        gboolean uefi = g_str_equal(config_get(config, OPT_FIRMWARE), "uefi");
+        json_object_array_add(operations, json_object_new_string(uefi ? "create_efi_system_partition" :
+                                                                         "create_bios_boot_partition"));
+        if (g_str_equal(config_get(config, OPT_ENCRYPTION), "luks2")) {
+            json_object_array_add(operations, json_object_new_string("create_and_format_boot_partition"));
+            json_object_array_add(operations, json_object_new_string("encrypt_system_partition"));
         }
         json_object_array_add(operations, json_object_new_string("create_and_format_system_partition"));
     } else {

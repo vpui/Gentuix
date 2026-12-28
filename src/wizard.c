@@ -471,7 +471,8 @@ static void show_review(Wizard *wizard)
 
     append(wizard->content, label(tr(&wizard->text, "review.proposed"), "section"));
     const enum Option important[] = {OPT_PROFILE, OPT_INIT, OPT_HOST, OPT_ACCOUNT,
-                                     OPT_SYSTEM_LANGUAGE, OPT_DISK, OPT_LAYOUT, OPT_FS, OPT_PACKAGE_MODE};
+                                     OPT_SYSTEM_LANGUAGE, OPT_DISK, OPT_LAYOUT, OPT_FS, OPT_ENCRYPTION,
+                                     OPT_FIRMWARE, OPT_SECURE_BOOT, OPT_PACKAGE_MODE};
     for (guint i = 0; i < G_N_ELEMENTS(important); ++i) {
         enum Option option = important[i];
         const char *value = config_get(&wizard->config, option);
@@ -929,6 +930,7 @@ int main(int argc, char **argv)
 
         g_object_get(gtk_settings_get_default(), "gtk-font-name", &wizard.system_font, NULL);
         wizard.hardware = hardware_probe();
+        config_set(&wizard.config, OPT_FIRMWARE, wizard.hardware->efi ? "uefi" : "bios");
         setup_window(&wizard);
         show_page(&wizard, PAGE_WELCOME);
         gtk_widget_show_all(wizard.window);

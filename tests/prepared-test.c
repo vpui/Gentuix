@@ -38,7 +38,7 @@ static void setup(Fixture *fixture, gconstpointer unused)
     fixture->plan = json_tokener_parse(
         "{"
         "\"schema_version\":2,\"state\":\"prepared\",\"installer_version\":\"" PREPARED_INSTALLER_VERSION "\","
-        "\"configuration\":{\"architecture\":\"x86_64\",\"firmware\":\"uefi\","
+        "\"configuration\":{\"architecture\":\"x86_64\",\"firmware\":\"uefi\",\"disk_encryption\":\"none\",\"secure_boot\":\"disabled\","
         "\"partitioning\":\"whole_disk\",\"partition_table\":\"gpt\",\"filesystem\":\"ext4\","
         "\"init\":\"systemd\",\"libc\":\"glibc\",\"desktop_profile\":\"none\","
         "\"profile\":\"default/linux/amd64/23.0/desktop/systemd\",\"bootloader\":\"grub\","
@@ -77,6 +77,7 @@ static void setup(Fixture *fixture, gconstpointer unused)
     set_string(part(fixture->plan, "dependency_resolution"), "manifest_sha256", fixture->manifest);
 
     fixture->facts = (PreparedFacts) {
+        .boot_firmware = "uefi",
         .virtual_machine = PREPARED_YES,
         .live_origin_protected = PREPARED_YES,
         .target_idle = PREPARED_YES,
@@ -337,12 +338,14 @@ static void hardware_policy(Fixture *fixture, gconstpointer unused)
     struct json_object *configuration = part(fixture->plan, "configuration");
     struct json_object *resolution = part(fixture->plan, "dependency_resolution");
     const char *const rows[][3] = {
+        {"=sys-boot/shim-16.1_p7", "binary", ""},
         {"=sys-firmware/intel-microcode-20261110_p20261111", "binary", "initramfs split-ucode"},
         {"=sys-firmware/sof-firmware-2026.09.2", "binary", ""},
+        {"=sys-fs/cryptsetup-2.8.8", "binary", "argon2 openssl udev"},
         {"=sys-kernel/linux-firmware-20261019", "binary", "initramfs redistributable"},
         {"=x11-drivers/nvidia-drivers-595.112.13", "source", "X dist-kernel modules tools wayland"},
     };
-    add_desktop_package_rows(fixture, resolution, rows, 3);
+    add_desktop_package_rows(fixture, resolution, rows, 5);
     set_string(configuration, "hardware_profile", "open");
     refuses(fixture, PREPARED_POLICY);
     set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode");
@@ -375,6 +378,93 @@ static void hardware_policy(Fixture *fixture, gconstpointer unused)
     refuses(fixture, PREPARED_UNSUPPORTED);
 }
 
+static void set_operations(Fixture *fixture, const char *list)
+{
+    struct json_object *operations = json_object_new_array();
+    g_auto(GStrv) names = g_strsplit(list, " ", -1);
+    for (guint i = 0; names[i]; ++i)
+        json_object_array_add(operations, json_object_new_string(names[i]));
+    json_object_object_add(fixture->plan, "operations", operations);
+}
+
+#define CHECKS "verify_stage3_signature verify_staged_packages_and_boot_files authorize_current_disk replace_gpt "
+#define SYSTEM "format_root extract_prepared_system configure_locale_accounts_network "
+
+static void bios_boot(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *storage = part(fixture->plan, "storage");
+    set_string(part(fixture->plan, "configuration"), "firmware", "bios");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_operations(fixture, CHECKS SYSTEM "install_bios_loader verify_target_and_unmount");
+    /* The plan must match the mode in which this computer started. */
+    refuses(fixture, PREPARED_UNSAFE_RUNTIME);
+    fixture->facts.boot_firmware = NULL;
+    refuses(fixture, PREPARED_UNSAFE_RUNTIME);
+    fixture->facts.boot_firmware = "bios";
+    refuses(fixture, PREPARED_RESOURCES);
+    json_object_object_del(storage, "esp_bytes");
+    refuses(fixture, PREPARED_RESOURCES);
+    set_number(storage, "bios_boot_bytes", 1048576);
+    accepts(fixture, NULL);
+    set_string(part(fixture->plan, "configuration"), "secure_boot", "shim");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
+static void encrypted_disk(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *storage = part(fixture->plan, "storage");
+    const char *const rows[][3] = {
+        {"=sys-apps/systemd-261.2", "stage3", ""},
+        {"=sys-fs/cryptsetup-2.8.8", "binary", "argon2 openssl udev"},
+    };
+    set_string(part(fixture->plan, "configuration"), "disk_encryption", "luks1");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(part(fixture->plan, "configuration"), "disk_encryption", "luks2");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_operations(fixture, CHECKS "format_esp format_boot encrypt_root " SYSTEM
+                   "build_encrypted_initramfs install_uefi_fallback verify_target_and_unmount");
+    refuses(fixture, PREPARED_RESOURCES);
+    set_number(storage, "boot_bytes", GIB);
+    /* The boot partition and the LUKS2 header need room beside the root filesystem. */
+    refuses(fixture, PREPARED_RESOURCES);
+    set_number(storage, "minimum_target_bytes", 7 * GIB);
+    refuses(fixture, PREPARED_POLICY);
+    add_desktop_package_rows(fixture, part(fixture->plan, "dependency_resolution"), rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    /* An unencrypted plan must not carry the extra partition. */
+    set_string(part(fixture->plan, "configuration"), "disk_encryption", "none");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
+static void secure_boot(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    const char *const rows[][3] = {
+        {"=sys-boot/shim-16.1_p7", "binary", ""},
+        {"=sys-firmware/intel-microcode-20261110_p20261111", "binary", "initramfs split-ucode"},
+        {"=sys-firmware/sof-firmware-2026.09.2", "binary", ""},
+        {"=sys-fs/cryptsetup-2.8.8", "binary", "argon2 openssl udev"},
+        {"=sys-kernel/linux-firmware-20261019", "binary", "initramfs redistributable"},
+    };
+    set_string(configuration, "secure_boot", "shim");
+    set_operations(fixture, CHECKS "format_esp " SYSTEM
+                   "install_uefi_fallback sign_boot_files verify_target_and_unmount");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "hardware_profile", "open");
+    set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode");
+    add_desktop_package_rows(fixture, part(fixture->plan, "dependency_resolution"), rows, G_N_ELEMENTS(rows));
+    accepts(fixture, NULL);
+    /* The proprietary NVIDIA modules are not signed. */
+    set_string(configuration, "hardware_profile", "nvidia-595");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "hardware_profile", "open");
+    set_string(configuration, "secure_boot", "disabled");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
 static void nvidia_desktop_policy(Fixture *fixture, gconstpointer unused)
 {
     (void)unused;
@@ -385,8 +475,10 @@ static void nvidia_desktop_policy(Fixture *fixture, gconstpointer unused)
         {"=media-video/pipewire-1.6.12", "binary", "sound-server systemd"},
         {"=media-video/wireplumber-0.5.21", "binary", "systemd"},
         {"=sys-apps/xdg-desktop-portal-gtk-1.15.3", "binary", "X wayland"},
+        {"=sys-boot/shim-16.1_p7", "binary", ""},
         {"=sys-firmware/intel-microcode-20261110_p20261111", "binary", "initramfs split-ucode"},
         {"=sys-firmware/sof-firmware-2026.09.2", "binary", ""},
+        {"=sys-fs/cryptsetup-2.8.8", "binary", "argon2 openssl udev"},
         {"=sys-kernel/linux-firmware-20261019", "binary", "initramfs redistributable"},
         {"=x11-base/xorg-server-21.1.26", "binary", "udev"},
         {"=x11-drivers/nvidia-drivers-580.196.11", "source", "X dist-kernel modules tools wayland"},
@@ -412,7 +504,7 @@ static void nvidia_desktop_policy(Fixture *fixture, gconstpointer unused)
     set_string(configuration, "hardware_profile", "nvidia-595");
     refuses(fixture, PREPARED_POLICY);
     set_string(configuration, "hardware_profile", "nvidia-580");
-    set_string(json_object_array_get_idx(packages, 8), "use", "X modules tools wayland");
+    set_string(json_object_array_get_idx(packages, 10), "use", "X modules tools wayland");
     refuses(fixture, PREPARED_POLICY);
 }
 
@@ -775,6 +867,9 @@ int main(int argc, char **argv)
     g_test_add("/prepared/package-policy", Fixture, NULL, setup, rejects_policy_conflict, teardown);
     g_test_add("/prepared/hardware-policy", Fixture, NULL, setup, hardware_policy, teardown);
     g_test_add("/prepared/nvidia-desktop-policy", Fixture, NULL, setup, nvidia_desktop_policy, teardown);
+    g_test_add("/prepared/bios", Fixture, NULL, setup, bios_boot, teardown);
+    g_test_add("/prepared/encryption", Fixture, NULL, setup, encrypted_disk, teardown);
+    g_test_add("/prepared/secure-boot", Fixture, NULL, setup, secure_boot, teardown);
     g_test_add("/prepared/openrc-console-policy", Fixture, NULL, setup, openrc_console_policy, teardown);
     g_test_add("/prepared/regional-preferences", Fixture, NULL, setup, regional_preferences, teardown);
     g_test_add("/prepared/hyprland-policy", Fixture, NULL, setup, hyprland_policy, teardown);

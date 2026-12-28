@@ -19,6 +19,10 @@ NVIDIA_OLDEST = 0x1340
 FIRMWARE = "=sys-kernel/linux-firmware-20261019"
 MICROCODE = "=sys-firmware/intel-microcode-20261110_p20261111"
 SOUND_FIRMWARE = "=sys-firmware/sof-firmware-2026.09.2"
+# Disk encryption and Secure Boot use these on a real computer.
+CRYPTSETUP = "=sys-fs/cryptsetup-2.8.8"
+# Gentoo masks 16.1_p8, because its vendor withdrew that build.
+SHIM = "=sys-boot/shim-16.1_p7"
 # The desktop stage3 builds Mesa with these drivers. Keeping its VIDEO_CARDS avoids a rebuild.
 OPEN_VIDEO_CARDS = "amdgpu fbdev intel nouveau radeon radeonsi vesa"
 
@@ -38,8 +42,9 @@ class HardwareProfile(NamedTuple):
 
 
 OPEN_LICENSES = {FIRMWARE: "linux-fw-redistributable", MICROCODE: "intel-ucode"}
-OPEN = HardwareProfile(OPEN_VIDEO_CARDS, (FIRMWARE, MICROCODE, SOUND_FIRMWARE), "", OPEN_LICENSES,
-                       frozenset({"usr/lib/firmware"}))
+OPEN = HardwareProfile(OPEN_VIDEO_CARDS, (FIRMWARE, MICROCODE, SOUND_FIRMWARE, CRYPTSETUP, SHIM), "", OPEN_LICENSES,
+                       frozenset({"usr/lib/firmware", "usr/bin/cryptsetup", "usr/share/shim/BOOTX64.EFI",
+                                  "usr/share/shim/mmx64.efi"}))
 
 
 def nvidia_profile(version):

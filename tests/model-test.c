@@ -105,6 +105,25 @@ static void plan_is_structured_and_cannot_execute(void)
     config_clear(&config);
 }
 
+static void secure_boot_limits(void)
+{
+    InstallConfig config;
+    config_init(&config);
+    Hardware hardware = machine("x86_64", FALSE);
+    config_set(&config, OPT_FIRMWARE, "bios");
+    config_set(&config, OPT_ENCRYPTION, "luks2");
+    g_autoptr(GArray) bios = validate_config(&config, NULL, &hardware);
+    g_assert_false(has_issue(bios, "issue.boot_mismatch"));
+    g_assert_false(has_issue(bios, "issue.storage_variant"));
+    config_set(&config, OPT_SECURE_BOOT, "shim");
+    config_set(&config, OPT_GRAPHICS, "nvidia");
+    g_autoptr(GArray) refused = validate_config(&config, NULL, &hardware);
+    g_assert_true(has_issue(refused, "issue.secure_boot_bios"));
+    g_assert_true(has_issue(refused, "issue.secure_boot_nvidia"));
+    g_ptr_array_unref(hardware.disks);
+    config_clear(&config);
+}
+
 static void independent_translation_and_plural_forms(void)
 {
     Translations text = {0};
@@ -127,14 +146,15 @@ static void independent_translation_and_plural_forms(void)
     const TranslationField fields[] = {
         {"disk", "VDI {hostname} 100%"}, {"capacity", "40 GiB"}, {"minimum", "9 GiB"},
         {"account", "anna"}, {"hostname", "gentoo-vm"}, {"desktop", "Hyprland"},
+        {"init", "systemd"}, {"firmware", "UEFI"}, {"protection", "LUKS2"},
     };
     g_autofree char *summary = tr_fields(&text, "install.summary", fields, G_N_ELEMENTS(fields));
     g_assert_cmpstr(summary, ==, "Datenträger VDI {hostname} 100% · 40 GiB (9 GiB benötigt)\n"
-                                "Hyprland, systemd, GPT, EFI und ext4\nKonto anna · Rechnername gentoo-vm");
+                                "Hyprland, systemd, GPT, UEFI und ext4\nLUKS2\nKonto anna · Rechnername gentoo-vm");
     g_hash_table_replace(text.active->messages, g_strdup("install.summary"), g_strdup("Unvollständig {disk}"));
     g_autofree char *fallback = tr_fields(&text, "install.summary", fields, G_N_ELEMENTS(fields));
     g_assert_cmpstr(fallback, ==, "Disk VDI {hostname} 100% · 40 GiB (9 GiB required)\n"
-                                 "Hyprland, systemd, GPT, EFI and ext4\nAccount anna · hostname gentoo-vm");
+                                 "Hyprland, systemd, GPT, UEFI and ext4\nLUKS2\nAccount anna · hostname gentoo-vm");
     for (enum Option i = 0; i < OPT_COUNT; ++i) {
         g_autofree char *id = g_strconcat("option.", options[i].id, NULL);
         g_assert_true(translations_select(&text, "de"));
@@ -375,6 +395,7 @@ int main(int argc, char **argv)
     g_test_add_func("/model/conflicts", profile_and_storage_conflicts);
     g_test_add_func("/model/plan", plan_is_structured_and_cannot_execute);
     g_test_add_func("/model/i18n", independent_translation_and_plural_forms);
+    g_test_add_func("/model/secure-boot-limits", secure_boot_limits);
     g_test_add_func("/model/i18n-rtl-fallback", rtl_catalogue_uses_english_rules_for_its_fallback);
     g_test_add_func("/model/disk-usage", disk_usage_requires_swap_inventory);
     g_test_add_func("/model/target-swap", target_change_invalidates_selection);

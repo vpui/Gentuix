@@ -89,8 +89,13 @@ GArray *validate_config(const InstallConfig *config, const DesktopProfile *profi
         issue(issues, "issue.boot_mismatch", PAGE_STORAGE, TRUE);
     if (equals(config, OPT_FIRMWARE, "bios") && equals(config, OPT_BOOTLOADER, "systemd-boot"))
         issue(issues, "issue.bootloader_bios", PAGE_STORAGE, TRUE);
-    if (!equals(config, OPT_LAYOUT, "whole_disk") || !equals(config, OPT_FS, "ext4") ||
-        !equals(config, OPT_FIRMWARE, "uefi"))
+    if (equals(config, OPT_SECURE_BOOT, "shim")) {
+        if (!equals(config, OPT_FIRMWARE, "uefi"))
+            issue(issues, "issue.secure_boot_bios", PAGE_STORAGE, TRUE);
+        if (equals(config, OPT_GRAPHICS, "nvidia"))
+            issue(issues, "issue.secure_boot_nvidia", PAGE_STORAGE, TRUE);
+    }
+    if (!equals(config, OPT_LAYOUT, "whole_disk") || !equals(config, OPT_FS, "ext4"))
         issue(issues, "issue.storage_variant", PAGE_STORAGE, FALSE);
 
     if (equals(config, OPT_PACKAGE_MODE, "binary_only"))

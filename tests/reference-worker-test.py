@@ -21,12 +21,19 @@ from unittest.mock import Mock, patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
+import reference_boot
 import reference_storage
 import reference_wizard
 from reference_storage import Refusal, check_ext4_workspace_state
 
 
 class ReferenceWorkerTests(unittest.TestCase):
+    def setUp(self):
+        # The computer that runs the tests may have started in either mode.
+        firmware = patch.object(reference_boot, "live_firmware", return_value="uefi")
+        firmware.start()
+        self.addCleanup(firmware.stop)
+
     def test_workspace_ext4_errors_block_preparation(self):
         with tempfile.TemporaryFile() as backing:
             fd = backing.fileno()
@@ -55,7 +62,7 @@ class ReferenceWorkerTests(unittest.TestCase):
             failure = OSError(errno.ENOSPC, "No space left on device")
             report = Mock()
 
-            def failing_write(_args, _workspace, _plan, _archive, target_fd, _digest, _password, _report):
+            def failing_write(_args, _workspace, _plan, _archive, target_fd, _digest, _password, _report, _passphrase):
                 os.close(target_fd)
                 journal = workspace / f"journal-{digest}.jsonl"
                 with journal.open("w", encoding="utf-8") as log:
@@ -67,7 +74,7 @@ class ReferenceWorkerTests(unittest.TestCase):
                 assert_same=Mock(), facts_for=Mock(), gate=Mock(), perform=failing_write,
             ):
                 with self.assertRaises(OSError) as caught:
-                    apply(args, workspace, {}, {"target": target}, b"plan", None, digest, "test-secret", report)
+                    apply(args, workspace, {}, {"target": target, "configuration": {"disk_encryption": "none"}}, b"plan", None, digest, "test-secret", report)
                 self.assertEqual(caught.exception.errno, errno.ENOSPC)
 
             marker = worker["incomplete_target_path"](workspace, target)
@@ -95,7 +102,7 @@ class ReferenceWorkerTests(unittest.TestCase):
             marker = worker["incomplete_target_path"](workspace, target)
             journal = workspace / f"journal-{digest}.jsonl"
 
-            def complete(_args, _workspace, _plan, _archive, target_fd, _digest, _password, _report):
+            def complete(_args, _workspace, _plan, _archive, target_fd, _digest, _password, _report, _passphrase):
                 os.close(target_fd)
                 self.assertTrue(marker.exists())
                 journal.touch()
@@ -105,7 +112,7 @@ class ReferenceWorkerTests(unittest.TestCase):
                 apply.__globals__, run=Mock(), identity=Mock(return_value=(target, fd)),
                 assert_same=Mock(), facts_for=Mock(), gate=Mock(), perform=complete,
             ):
-                apply(SimpleNamespace(target="test-target"), workspace, {}, {"target": target},
+                apply(SimpleNamespace(target="test-target"), workspace, {}, {"target": target, "configuration": {"disk_encryption": "none"}},
                       b"plan", None, digest, "test-secret", Mock())
 
             self.assertFalse(marker.exists())
@@ -127,7 +134,7 @@ class ReferenceWorkerTests(unittest.TestCase):
             assert_same=Mock(), facts_for=Mock(), gate=Mock(), seal_file=full, perform=write_disk,
         ):
             with self.assertRaises(OSError) as caught:
-                apply(SimpleNamespace(target="test-target"), Path(directory), {}, {"target": target},
+                apply(SimpleNamespace(target="test-target"), Path(directory), {}, {"target": target, "configuration": {"disk_encryption": "none"}},
                       b"plan", None, "e" * 64, "test-secret", Mock())
             self.assertEqual(caught.exception.errno, errno.ENOSPC)
         write_disk.assert_not_called()
@@ -370,7 +377,7 @@ class ReferenceWorkerTests(unittest.TestCase):
         worker = run_path(str(TOOLS / "install-reference.py"))
         material = {"desktop_profile": "xfce", "desktop_variant": "lightdm-x11", "hardware_profile": "nvidia-580",
                     "kernel_package": "gentoo-kernel-bin", "package_mode": "prefer_binary", "stage3": {}, "boot": {},
-                    "dependency_resolution": {}, "system_tree": {"installed_bytes": 1}}
+                    "dependency_resolution": {"packages": []}, "system_tree": {"installed_bytes": 1}}
         args = SimpleNamespace(hostname="gentoo", account="tester", system_language="pl_PL.UTF-8", timezone="UTC")
         configuration = worker["make_plan"](args, material, {})["configuration"]
         self.assertEqual(configuration["licenses"], "@FREE linux-fw-redistributable intel-ucode NVIDIA-2025")
@@ -402,6 +409,7 @@ class ReferenceWorkerTests(unittest.TestCase):
                  "usr/lib/systemd/systemd", boot["kernel"], boot["initramfs"], "usr/lib/systemd/system/NetworkManager.service",
                  "usr/lib/systemd/system/systemd-resolved.service", "usr/lib/systemd/system/lightdm.service",
                  "usr/lib/systemd/system/bluetooth.service", "usr/lib/firmware", "usr/bin/nvidia-smi",
+                 "usr/bin/cryptsetup", "usr/share/shim/BOOTX64.EFI", "usr/share/shim/mmx64.efi",
                  "usr/lib/modules/6.18-test/video/nvidia.ko", "usr/lib/modules/6.18-test/video/nvidia-drm.ko",
                  *worker["ONLINE_DESKTOPS"]["xfce"].session_files}
         sums = {boot["kernel"]: "k", boot["initramfs"]: "i"}
@@ -417,18 +425,11 @@ class ReferenceWorkerTests(unittest.TestCase):
                 verify(files - {missing})
 
     def test_hardware_boot_entry_keeps_the_console_on_the_screen(self):
-        install_grub = run_path(str(TOOLS / "install-reference.py"))["install_grub"]
         boot = {"kernel": "boot/vmlinuz-test", "initramfs": "boot/initramfs-test.img"}
         for hardware, serial in ((None, True), ("open", False)):
-            with self.subTest(hardware=hardware), tempfile.TemporaryDirectory() as directory, \
-                 patch.dict(install_grub.__globals__, run=Mock()):
-                root = Path(directory)
-                (root / "boot/grub").mkdir(parents=True)
-                (root / "efi/EFI/BOOT").mkdir(parents=True)
-                (root / "efi/EFI/BOOT/BOOTX64.EFI").write_bytes(b"loader")
-                install_grub(root, boot, "test-uuid", hardware)
-                config = (root / "boot/grub/grub.cfg").read_text()
-                self.assertIn("root=UUID=test-uuid ro", config)
+            with self.subTest(hardware=hardware):
+                config = reference_boot.grub_config(boot, "test-uuid", hardware=hardware)
+                self.assertIn("linux /boot/vmlinuz-test root=UUID=test-uuid ro", config)
                 self.assertEqual("console=ttyS0" in config, serial)
 
     def test_target_receives_unique_machine_identity(self):
@@ -449,7 +450,9 @@ class ReferenceWorkerTests(unittest.TestCase):
                 for unit in ("systemd-networkd.service", "systemd-resolved.service"):
                     (root / "usr/lib/systemd/system" / unit).touch()
                 (root / "etc/machine-id").symlink_to("/nonexistent-old-image-id")
-                configure(root, configuration, "root-test-uuid", "esp-test-uuid", "lab-password")
+                configure(root, configuration, {"root": "root-test-uuid", "esp": "esp-test-uuid"}, "lab-password")
+                self.assertEqual((root / "etc/fstab").read_text(), "UUID=root-test-uuid / ext4 defaults 0 1\n"
+                                 "UUID=esp-test-uuid /efi vfat umask=0077 0 2\n")
                 target = root / "etc/machine-id"
                 self.assertFalse(target.is_symlink())
                 self.assertEqual(target.stat().st_mode & 0o777, 0o444)
@@ -928,7 +931,8 @@ class ReferenceWorkerTests(unittest.TestCase):
         return dict(reference_wizard.FIXED_OPTIONS, hostname="hypr-test", account="vmadmin",
                     system_language="en_US.UTF-8", regional_formats="pl_PL.UTF-8",
                     console_keymap="pl", graphical_keymaps="us,pl", timezone="UTC",
-                    **{"graphics_driver": "auto", **changes})
+                    **{"graphics_driver": "auto", "firmware": "uefi", "disk_encryption": "none",
+                       "secure_boot": "disabled", **changes})
 
     def test_preparation_reports_the_current_step_before_expensive_operations(self):
         build = run_path(str(TOOLS / "prepare-reference.py"))["build_prepared"]
@@ -1100,7 +1104,7 @@ class ReferenceWorkerTests(unittest.TestCase):
                 calls = []
                 errors = []
 
-                def apply(_args, _workspace, _material, _plan, payload, _archive, approved, _password, report):
+                def apply(_args, _workspace, _material, _plan, payload, _archive, approved, _password, report, _passphrase):
                     calls.append((payload, approved))
                     if failed:
                         raise OSError(errno.ENOSPC, "No space left on device")

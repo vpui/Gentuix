@@ -836,6 +836,11 @@ WORKER_ERRORS = (Refusal, OSError, subprocess.SubprocessError, ValueError, KeyEr
                  RecursionError, tarfile.TarError)
 
 
+# Preparation can take hours, so the user is often away when the plan appears.
+# The plan stays bound to its digest and the disk is checked again before writing.
+APPROVAL_SECONDS = 12 * 60 * 60
+
+
 def wizard_session(connection, args, workspace, authorized_disk):
     attempted = False
     connected = True
@@ -895,8 +900,13 @@ def wizard_session(connection, args, workspace, authorized_disk):
             plan, payload, digest = checked_plan(workspace, selected, material, disk)
             if not report("plan", digest=digest, plan=payload.decode("utf-8")):
                 return False
-            connection.settimeout(20 * 60)
-            approval = receive(stream, read_json, "approve", {"digest", "password"})
+            connection.settimeout(APPROVAL_SECONDS)
+            try:
+                approval = receive(stream, read_json, "approve", {"digest", "password"})
+            except TimeoutError:
+                connection.settimeout(1)
+                report("expired")
+                return False
             if approval is None:
                 return False
             if approval["digest"] != digest:

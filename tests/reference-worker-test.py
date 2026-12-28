@@ -1064,6 +1064,29 @@ class ReferenceWorkerTests(unittest.TestCase):
             prepare.assert_called_once()
         resolve.assert_not_called()
 
+    def test_wizard_tells_the_window_that_the_approval_time_has_passed(self):
+        wizard_session = run_path(str(TOOLS / "install-reference.py"))["wizard_session"]
+        self.assertGreaterEqual(wizard_session.__globals__["APPROVAL_SECONDS"], 8 * 60 * 60)
+        disk = {"stable_id": "serial:vm-test", "size_bytes": 64 * 1024**3}
+        material = {"desktop_profile": "hyprland", "desktop_variant": "sddm-uwsm-vmsvga",
+                    "kernel_package": "gentoo-kernel-bin", "package_mode": "prefer_binary"}
+        digest = hashlib.sha256(b"current plan").hexdigest()
+        prepare = {"protocol": 1, "action": "prepare", "configuration": self.wizard_config(), "selection": {}}
+        install = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root, ui = socket.socketpair()
+            with root, ui, ui.makefile("rb") as stream, patch.dict(wizard_session.__globals__, {
+                "lock": Mock(), "initial_target": lambda *a: disk, "assert_same": Mock(), "verify_selection": Mock(),
+                "resolve_material": lambda *a: (material, None), "apply_plan": install,
+                "checked_plan": lambda *a: ({}, b"current plan", digest), "APPROVAL_SECONDS": 0.1,
+            }):
+                ui.settimeout(3)
+                ui.sendall((json.dumps(prepare) + "\n").encode())
+                self.assertFalse(wizard_session(root, None, Path(directory), disk))
+                events = [json.loads(stream.readline())["event"] for _ in range(3)]
+        self.assertEqual(events, ["verifying", "plan", "expired"])
+        install.assert_not_called()
+
     def test_wizard_handles_disconnection_approval_and_execution_errors(self):
         wizard_session = run_path(str(TOOLS / "install-reference.py"))["wizard_session"]
         disk = {"stable_id": "serial:vm-test", "size_bytes": 64 * 1024**3}

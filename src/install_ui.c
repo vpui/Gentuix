@@ -80,6 +80,8 @@ static void finish(InstallDialog *view, const char *key, const char *detail)
     gtk_spinner_stop(GTK_SPINNER(view->spinner));
     gtk_widget_hide(view->spinner);
     gtk_widget_hide(view->form);
+    gtk_entry_set_text(GTK_ENTRY(view->password), "");
+    gtk_entry_set_text(GTK_ENTRY(view->repeat), "");
     gtk_dialog_set_response_sensitive(GTK_DIALOG(view->dialog), GTK_RESPONSE_APPLY, FALSE);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(view->dialog), GTK_RESPONSE_CLOSE, TRUE);
     set_status(view, key);
@@ -175,7 +177,7 @@ static void read_event(GObject *source, GAsyncResult *result, gpointer data)
     InstallDialog *view = g_object_get_data(G_OBJECT(dialog), "installer-install-dialog");
     g_autoptr(GError) error = NULL;
     g_autofree char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(source), result, NULL, &error);
-    if (g_cancellable_is_cancelled(view->cancel))
+    if (g_cancellable_is_cancelled(view->cancel) || view->state == CLOSED)
         return;
     if (!line) {
         finish(view, view->state == RUNNING ? "install.lost_running" : "install.lost",
@@ -189,7 +191,10 @@ static void read_event(GObject *source, GAsyncResult *result, gpointer data)
     if (json_object_get_int(member(message, "protocol", json_type_int)) != PROTOCOL_VERSION || !event) {
         finish(view, "install.protocol", NULL);
     } else if (view->state == VERIFYING && !strcmp(event, "plan") && show_plan(view, message)) {
-        /* Wait for the user to approve this exact plan or close the connection. */
+        /* Keep listening while the user reviews this exact plan: the worker can end the session. */
+        keep_reading = TRUE;
+    } else if (view->state == READY && !strcmp(event, "expired")) {
+        finish(view, "install.expired", NULL);
     } else if (!strcmp(event, "error")) {
         gboolean attempted = json_object_get_boolean(member(message, "attempted", json_type_boolean));
         finish(view, attempted ? "install.failed_running" : "install.refused", string_member(message, "detail"));
@@ -257,7 +262,6 @@ static void on_response(GtkDialog *dialog, gint response, gpointer data)
         gtk_dialog_set_response_sensitive(dialog, GTK_RESPONSE_APPLY, FALSE);
         gtk_dialog_set_response_sensitive(dialog, GTK_RESPONSE_CLOSE, FALSE);
         set_status(view, "install.running");
-        wait_for_event(view);
     } else if (view->state != RUNNING)
         gtk_widget_destroy(GTK_WIDGET(dialog));
 }

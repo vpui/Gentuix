@@ -2,6 +2,7 @@
 
 ## Development
 
+- Local `0.3.2-dev.39` signs every copy of the kernel for Secure Boot. dev.38 left `/boot/kernel-*` and the image in `/usr/src` unsigned, so a menu made by `grub-mkconfig` could point to a kernel that shim rejects. In QEMU a reinstalled kernel kept its signature, and the system started from the generated menu with Secure Boot on. [Updates](docs/rozruch-i-szyfrowanie.md#aktualizacje)
 - Local `0.3.2-dev.38` adds three choices to the wizard: LUKS2 encryption of the system partition, BIOS boot, and Secure Boot through the signed shim. The plan names the extra partitions and steps, and the C gate checks them against the boot mode of the running computer. A plan without the requested encryption never reaches the approval form. [Guide and results](docs/rozruch-i-szyfrowanie.md)
 - A real Gentoo with Xfce was installed three times on an emulated computer with an NVMe disk: UEFI with encryption and active Secure Boot, BIOS with encryption, and plain UEFI. Each installation booted from that disk alone to LightDM with no failed services. Encryption from the official LiveGUI and any physical computer are still untested.
 - Hardware profiles now contain cryptsetup 2.8.8 and shim 16.1_p7. Gentoo masks shim 16.1_p8 because its vendor withdrew it. Systems prepared for hardware profiles by earlier versions stay in the workspace and are not reused.

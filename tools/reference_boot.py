@@ -268,12 +268,17 @@ def sign_boot_files(root, boot, hostname, filesystem_uuid, *, separate_boot):
         "--sbat=/usr/share/grub/sbat.csv", "--output=/boot/grub/grubx64.efi",
         "boot/grub/grub.cfg=/" + str(entry.relative_to(root)))
     entry.unlink()
-    for source, signed in (("/boot/grub/grubx64.efi", "/efi/EFI/BOOT/grubx64.efi"),
-                           ("/" + boot["kernel"], "/" + boot["kernel"])):
-        run(*chroot, "sbsign", "--key", key, "--cert", key, "--output", signed + ".signed", source,
+    # GRUB's menu generator lists both kernel names in /boot. Reinstalling the kernel copies the image in /usr/src.
+    version = boot["version"]
+    kernels = (boot["kernel"], f"boot/kernel-{version}", f"usr/src/linux-{version}/arch/x86/boot/bzImage")
+    images = [("boot/grub/grubx64.efi", "efi/EFI/BOOT/grubx64.efi"),
+              *((name, name) for name in kernels if (root / name).is_file())]
+    for source, signed in images:
+        run(*chroot, "sbsign", "--key", key, "--cert", key, "--output", f"/{signed}.signed", "/" + source,
             capture=True, stderr=subprocess.PIPE)
-        os.replace(root / (signed.removeprefix("/") + ".signed"), root / signed.removeprefix("/"))
-        run(*chroot, "sbverify", "--cert", key, signed, capture=True)
+        (root / f"{signed}.signed").chmod(0o644)
+        os.replace(root / f"{signed}.signed", root / signed)
+        run(*chroot, "sbverify", "--cert", key, "/" + signed, capture=True)
     (root / "boot/grub/grubx64.efi").unlink()
     prefix = "/grub" if separate_boot else "/boot/grub"
     target_file(root, "efi/EFI/BOOT/grub.cfg",

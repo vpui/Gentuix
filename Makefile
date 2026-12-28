@@ -67,13 +67,17 @@ build/minimal-kexec-probe: tools/minimal-kexec-probe.c | build
 build/wizard-ui-test: tests/wizard-ui-test.c src/wizard.c $(HEADERS) $(CORE_OBJECTS) build/install_ui.o build/sandbox.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc $< $(CORE_OBJECTS) build/install_ui.o build/sandbox.o $$(pkg-config --cflags --libs gtk+-3.0 json-c) -o $@
 
+build/install-ui-test: tests/install-ui-test.c src/install_ui.c $(HEADERS) $(CORE_OBJECTS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc $< $(CORE_OBJECTS) $$(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0 json-c) -o $@
+
 check: build/model-test build/draft-import-test build/prepared-test check-locales
 	./build/model-test
 	./build/draft-import-test
 	./build/prepared-test
 
-check-ui: build/wizard-ui-test
+check-ui: build/wizard-ui-test build/install-ui-test
 	xvfb-run -a ./build/wizard-ui-test
+	xvfb-run -a ./build/install-ui-test
 
 check-reference:
 	cd tests/lxqt && sha256sum --strict -c lxqt.sha256 && bash -n lxqt.sh && bash -n shortcut.sh

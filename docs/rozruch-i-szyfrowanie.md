@@ -45,7 +45,7 @@ Granice ochrony:
 
 Pliki ustawień Portage włączają `USE=secureboot` dla jądra, GRUB i `shim`. Ebuildy Gentoo podpisują wtedy nowe wersje kluczem komputera. Po aktualizacji jądra wykonaj `grub-mkconfig -o /boot/grub/grub.cfg`. Po aktualizacji GRUB skopiuj podpisany `/usr/lib/grub/grub-x86_64.efi` jako `/efi/EFI/BOOT/grubx64.efi`.
 
-29 grudnia 2026 sprawdzono w QEMU ponowną instalację tego samego jądra przez `emerge --config` i menu utworzone przez `grub-mkconfig`. Podpis pozostał ważny, a system uruchomił się z aktywnym Secure Boot. Dysk nie był w tej próbie szyfrowany. Aktualizacji do nowszej wersji jądra, aktualizacji GRUB i aktualizacji zaszyfrowanego systemu jeszcze nie sprawdzono.
+28 grudnia 2026 sprawdzono w QEMU ponowną instalację tego samego jądra przez `emerge --config` i menu utworzone przez `grub-mkconfig`. Podpis pozostał ważny, a system uruchomił się z aktywnym Secure Boot. Dysk nie był w tej próbie szyfrowany. Aktualizacji do nowszej wersji jądra, aktualizacji GRUB i aktualizacji zaszyfrowanego systemu jeszcze nie sprawdzono.
 
 `dev.38` nie podpisywał pliku `/boot/kernel-*`. Jeśli zainstalowano nim system z Secure Boot, przed `grub-mkconfig` podpisz ten plik poleceniem `sbsign` albo użyj wpisu z `vmlinuz`.
 

@@ -115,7 +115,7 @@ def check_fixture():
         raise Refusal("This reference worker requires an x86-64 VirtualBox or QEMU guest. "
                       "The experimental --physical-machine option permits another x86-64 computer.")
     if not Path("/sys/firmware/efi").is_dir():
-        raise Refusal("UEFI boot could not be verified.")
+        return  # BIOS has no Secure Boot. The plan must then use the BIOS boot loader.
     secure_variables = list(Path("/sys/firmware/efi/efivars").glob("SecureBoot-*"))
     if len(secure_variables) != 1 or secure_variables[0].read_bytes()[4:] != b"\0":
         raise Refusal("This boot chain requires Secure Boot to be off already.")

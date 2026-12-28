@@ -37,6 +37,7 @@ typedef struct {
     PreparedEvidence target_idle;
     PreparedEvidence target_exclusive;
     PreparedEvidence boot_chain_verified;
+    const char *boot_firmware;
     const char *target_stable_id;
     const char *target_topology;
     const char *target_device_number;
@@ -54,7 +55,8 @@ typedef struct {
 } PreparedFacts;
 
 /*
- * Executor gate for the x86-64 UEFI/GPT/ext4, glibc, whole-disk path in the
+ * Executor gate for the x86-64 GPT/ext4, glibc, whole-disk path with UEFI or BIOS
+ * boot and an optional LUKS2 root, in the
  * reference VMs, and on a physical machine that the administrator authorized. This API performs no I/O and is
  * separate from the wizard's draft schema.
  *

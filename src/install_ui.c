@@ -12,6 +12,9 @@ typedef struct {
     const Translations *text;
     GtkWidget *dialog, *status, *spinner, *summary, *details;
     GtkWidget *form, *consent, *password, *repeat;
+    /* Present only when the plan encrypts the disk. */
+    GtkWidget *passphrase, *passphrase_repeat;
+    gboolean signed_boot;
     GSocketConnection *connection;
     GDataInputStream *input;
     GCancellable *cancel;
@@ -74,14 +77,21 @@ static void prepare_request(InstallDialog *view, const InstallConfig *config, co
     json_object_put(object);
 }
 
+static void clear_secrets(InstallDialog *view)
+{
+    GtkWidget *const entries[] = {view->password, view->repeat, view->passphrase, view->passphrase_repeat};
+    for (guint i = 0; i < G_N_ELEMENTS(entries); ++i)
+        if (entries[i])
+            gtk_entry_set_text(GTK_ENTRY(entries[i]), "");
+}
+
 static void finish(InstallDialog *view, const char *key, const char *detail)
 {
     view->state = CLOSED;
     gtk_spinner_stop(GTK_SPINNER(view->spinner));
     gtk_widget_hide(view->spinner);
     gtk_widget_hide(view->form);
-    gtk_entry_set_text(GTK_ENTRY(view->password), "");
-    gtk_entry_set_text(GTK_ENTRY(view->repeat), "");
+    clear_secrets(view);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(view->dialog), GTK_RESPONSE_APPLY, FALSE);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(view->dialog), GTK_RESPONSE_CLOSE, TRUE);
     set_status(view, key);
@@ -89,16 +99,23 @@ static void finish(InstallDialog *view, const char *key, const char *detail)
         gtk_label_set_text(GTK_LABEL(view->summary), detail);
 }
 
+static gboolean secret_ready(GtkWidget *entry, GtkWidget *repeated, gboolean ascii)
+{
+    const char *secret = gtk_entry_get_text(GTK_ENTRY(entry));
+    glong length = g_utf8_strlen(secret, -1);
+    /* The boot prompt cannot be relied on to type letters outside ASCII. */
+    return length >= 12 && length <= 255 && !strcmp(secret, gtk_entry_get_text(GTK_ENTRY(repeated))) &&
+           (!ascii || g_regex_match_simple("\\A[ -~]+\\z", secret, 0, 0));
+}
+
 static void consent_changed(GtkWidget *widget, gpointer data)
 {
     (void)widget;
     InstallDialog *view = data;
-    const char *password = gtk_entry_get_text(GTK_ENTRY(view->password));
-    const char *repeat = gtk_entry_get_text(GTK_ENTRY(view->repeat));
-    glong length = g_utf8_strlen(password, -1);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(view->dialog), GTK_RESPONSE_APPLY,
         view->state == READY && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(view->consent)) &&
-        length >= 12 && length <= 255 && !strcmp(password, repeat));
+        secret_ready(view->password, view->repeat, FALSE) &&
+        (!view->passphrase || secret_ready(view->passphrase, view->passphrase_repeat, TRUE)));
 }
 
 static gboolean show_plan(InstallDialog *view, struct json_object *message)
@@ -130,6 +147,16 @@ static gboolean show_plan(InstallDialog *view, struct json_object *message)
                                !g_strcmp0(desktop, "mate") ? "MATE" :
                                !g_strcmp0(desktop, "cinnamon") ? "Cinnamon" :
                                !g_strcmp0(desktop, "i3") ? "i3" : NULL;
+    const char *firmware = string_member(config, "firmware");
+    const char *encryption = string_member(config, "disk_encryption");
+    const char *secure_boot = string_member(config, "secure_boot");
+    const char *init = string_member(config, "init");
+    /* The window asked for a passphrase before the worker answered. Both must agree. */
+    if (!firmware || !secure_boot || !init || !encryption ||
+        g_str_equal(encryption, "luks2") != (view->passphrase != NULL)) {
+        json_object_put(plan);
+        return FALSE;
+    }
     if (!stable || !size || !required || !account || !hostname || !desktop_name ||
         g_strcmp0(string_member(plan, "state"), "prepared")) {
         json_object_put(plan);
@@ -140,10 +167,15 @@ static gboolean show_plan(InstallDialog *view, struct json_object *message)
     g_autofree char *minimum = g_format_size_full(json_object_get_uint64(required), G_FORMAT_SIZE_IEC_UNITS);
     const char *hardware = string_member(config, "hardware_profile");
     g_autofree char *system = hardware ? g_strdup_printf("%s (%s)", desktop_name, hardware) : g_strdup(desktop_name);
+    view->signed_boot = g_str_equal(secure_boot, "shim");
+    g_autofree char *protection = g_strconcat(
+        tr(view->text, view->passphrase ? "install.encrypted" : "install.unencrypted"),
+        view->signed_boot ? " · Secure Boot" : "", NULL);
     const TranslationField fields[] = {
         {"disk", stable}, {"capacity", capacity}, {"minimum", minimum},
         {"account", account}, {"hostname", hostname},
-        {"desktop", system},
+        {"desktop", system}, {"init", g_str_equal(init, "openrc") ? "OpenRC" : init},
+        {"firmware", g_str_equal(firmware, "bios") ? "BIOS" : "UEFI"}, {"protection", protection},
     };
     g_autofree char *summary = tr_fields(view->text, "install.summary", fields, G_N_ELEMENTS(fields));
     if (!summary) {
@@ -200,7 +232,8 @@ static void read_event(GObject *source, GAsyncResult *result, gpointer data)
         finish(view, attempted ? "install.failed_running" : "install.refused", string_member(message, "detail"));
     } else if (view->state == RUNNING && !strcmp(event, "finished") &&
                !g_strcmp0(view->digest, string_member(message, "digest"))) {
-        finish(view, "install.finished", tr(view->text, "install.restart"));
+        finish(view, "install.finished",
+               tr(view->text, view->signed_boot ? "install.restart_signed" : "install.restart"));
     } else if (view->state == VERIFYING && !strcmp(event, "verifying")) {
         set_status(view, "install.verifying");
         keep_reading = TRUE;
@@ -246,11 +279,13 @@ static void on_response(GtkDialog *dialog, gint response, gpointer data)
         struct json_object *object = request("approve");
         json_object_object_add(object, "digest", json_object_new_string(view->digest));
         json_object_object_add(object, "password", json_object_new_string(gtk_entry_get_text(GTK_ENTRY(view->password))));
+        if (view->passphrase)
+            json_object_object_add(object, "disk_passphrase",
+                                   json_object_new_string(gtk_entry_get_text(GTK_ENTRY(view->passphrase))));
         g_autoptr(GError) error = NULL;
         gboolean sent = send_request(view, object, &error);
         json_object_put(object);
-        gtk_entry_set_text(GTK_ENTRY(view->password), "");
-        gtk_entry_set_text(GTK_ENTRY(view->repeat), "");
+        clear_secrets(view);
         if (!sent) {
             finish(view, "install.lost_running", error->message);
             return;
@@ -366,6 +401,11 @@ void install_dialog(GtkWindow *parent, const Translations *text,
     gtk_box_pack_start(GTK_BOX(view->form), view->consent, FALSE, FALSE, 0);
     view->password = add_password(view, "install.password");
     view->repeat = add_password(view, "install.repeat");
+    if (g_str_equal(config_get(config, OPT_ENCRYPTION), "luks2")) {
+        view->passphrase = add_password(view, "install.passphrase");
+        view->passphrase_repeat = add_password(view, "install.passphrase_repeat");
+        gtk_box_pack_start(GTK_BOX(view->form), install_label(tr(text, "install.passphrase_hint")), FALSE, FALSE, 0);
+    }
     g_signal_connect(view->consent, "toggled", G_CALLBACK(consent_changed), view);
     g_signal_connect(view->dialog, "response", G_CALLBACK(on_response), view);
     g_signal_connect(view->dialog, "delete-event", G_CALLBACK(on_delete), view);

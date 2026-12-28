@@ -6,6 +6,10 @@ from typing import NamedTuple
 from reference_hardware import HARDWARE_PROFILES
 
 
+# Raise this number when the hardware packages change, so that older prepared systems are not reused.
+HARDWARE_REVISION = 2
+
+
 CONSOLE_PROFILE = "default/linux/amd64/23.0/desktop/systemd"
 OPENRC_CONSOLE_PROFILE = "default/linux/amd64/23.0/desktop"
 OPENRC_CONSOLE_NETWORK = "=net-misc/dhcpcd-10.5.2"
@@ -281,7 +285,7 @@ def online_material(desktop, init, hardware=None):
     if hardware is not None:
         if init != "systemd" or not hardware_supported(desktop, hardware):
             return None
-        return ONLINE_MATERIALS[desktop].removesuffix(".json") + f"-{hardware}.json"
+        return ONLINE_MATERIALS[desktop].removesuffix(".json") + f"-{hardware}-{HARDWARE_REVISION}.json"
     if init == "openrc" and desktop == "none":
         return ONLINE_MATERIALS["none"].removesuffix(".json") + "-openrc.json"
     if init == "systemd":

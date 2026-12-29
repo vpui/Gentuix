@@ -2,7 +2,7 @@
 
 Instrukcja prowadzi do pendrive'a, z którego uruchomisz gotowe Gentoo na komputerze z grafiką Intel albo AMD. System powstaje w VirtualBoxie na pustym dysku wirtualnym, a potem kopiujesz ten dysk na pendrive. Dysk wewnętrzny komputera pozostaje nietknięty, więc to najprostszy sposób na sprawdzenie sprzętu przed instalacją.
 
-**Stan:** budowę obrazu z Xfce i rozruch z emulowanego pendrive'a sprawdzono w QEMU 29 grudnia 2026. Na fizycznym komputerze nie wykonano jeszcze żadnej próby.
+**Stan na 29 grudnia 2026:** obraz z Hyprlandem zbudowano w VirtualBoxie w nieco ponad 2 godziny na dwóch rdzeniach i 4,5 GB pamięci. System wystartował z tego dysku, a systemd nie zgłosił błędów usług. Obraz z Xfce uruchomiono w QEMU z emulowanego pendrive'a. Na fizycznym komputerze nie wykonano jeszcze żadnej próby.
 
 ## Co przygotować
 
@@ -59,6 +59,7 @@ Po próbie wyłącz komputer, wyjmij pendrive i włącz ponownie Secure Boot.
 
 ## Ograniczenia
 
+- W maszynie wirtualnej działa ekran logowania, ale Hyprland z tego obrazu kończy pracę zaraz po zalogowaniu, bo nie znajduje karty Intel ani AMD. W próbie uruchomił się po ustawieniu renderera programowego.
 - Obraz ma sterowniki otwarte. Karty NVIDIA z własnościowym sterownikiem nie są obsługiwane.
 - System zajmuje 24 GiB, a reszta pendrive'a pozostaje niewykorzystana.
 - Pendrive jest wolniejszy od dysku SSD, więc pierwsze uruchomienie programów trwa dłużej.

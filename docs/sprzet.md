@@ -1,6 +1,6 @@
 # Sterowniki i instalacja na prawdziwym komputerze
 
-**Status: eksperymentalne.** Kod, testy, rozwiązanie zależności i instalacja na emulowanym komputerze UEFI z dyskiem NVMe są sprawdzone. Hyprland uruchomiono z pendrive'a na laptopie z Intel Core i3-1115G4. Instalacji na dysku fizycznego komputera jeszcze nie wykonano. Wyniki takich prób trafią do [macierzy kwalifikacji](kwalifikacja-0.3.md).
+**Status: eksperymentalne.** Kod, testy, rozwiązanie zależności i instalacja na emulowanym komputerze UEFI z dyskiem NVMe są sprawdzone. Hyprland uruchomiono z pendrive'a na laptopie z Intel Core i3-1115G4. Działały grafika z akceleracją, Wi-Fi, dźwięk, Bluetooth, klawisze i wybudzanie. [Wynik próby](obraz-na-pendrive.md). Instalacji na dysku fizycznego komputera jeszcze nie wykonano. Wyniki takich prób trafią do [macierzy kwalifikacji](kwalifikacja-0.3.md).
 
 ## Dobór sterowników
 

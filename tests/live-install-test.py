@@ -63,6 +63,23 @@ class LiveInstallTests(unittest.TestCase):
         self.assertEqual(self.tool["problem"](mounted, set()), "jest używany")
         self.assertIsNotNone(self.tool["problem"](volume("sdf", 256, "8:80", rm=True), set()))
 
+    def test_a_flash_drive_can_be_the_target_but_not_a_new_workspace(self):
+        drive = volume("sde", 128, "8:64", tran="usb", rm=True)
+        with self.answer("choose", "1"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertIs(self.tool["choose"]("", [LIVE, drive], {"8:17"}, 20 * storage.GIB, removable=True), drive)
+        run = Mock()
+        with self.answer("workspace_device", "1", "WYMAZ sde", run=run), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(storage.Refusal, "Nie ma odpowiedniego dysku"):
+            self.tool["workspace_device"]([drive], set())
+        run.assert_not_called()
+
+    def test_a_workspace_on_the_live_drive_is_found(self):
+        live = volume("sdb", 16, "8:16", tran="usb", rm=True, children=[
+            volume("sdb2", 5, "8:18", fstype="iso9660", mounted="/run/initramfs/live"),
+            volume("sdb3", 8, "8:19", fstype="ext4", label="GENTUIX_WORK")])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.tool["workspace_device"]([live], {"8:16", "8:18", "8:19"}), "/dev/sdb3")
+
     def test_existing_workspace_is_used_without_formatting(self):
         run = Mock()
         with self.answer("workspace_device", run=run), contextlib.redirect_stdout(io.StringIO()):

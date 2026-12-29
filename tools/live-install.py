@@ -35,7 +35,7 @@ def members(disk):
     return result
 
 
-def problem(disk, protected):
+def problem(disk, protected, *, removable=False):
     """Return why a disk cannot be written, or None."""
     parts = members(disk)
     if any(part["maj:min"] in protected for part in parts):
@@ -44,7 +44,7 @@ def problem(disk, protected):
         return "jest używany"
     if disk["ro"]:
         return "tylko do odczytu"
-    if disk["rm"]:
+    if disk["rm"] and not removable:
         return "nośnik wymienny, np. pendrive"
     return None
 
@@ -54,6 +54,8 @@ def describe(disk):
     text = f"{(disk['model'] or 'Dysk bez nazwy').strip()} · {disk['size'] / 1000**3:.0f} GB · {disk['path']}"
     if disk["tran"]:
         text += f" · {disk['tran']}"
+    if disk["rm"]:
+        text += " · nośnik wymienny"
     if windows_partitions(members(disk)):
         return text + " · ZAWIERA WINDOWS"
     return text + (" · zawartość: " + ", ".join(contents) if contents else " · pusty")
@@ -66,11 +68,11 @@ def ask(prompt):
         raise Refusal("Przerwano. Niczego nie zmieniono.") from None
 
 
-def choose(title, disks, protected, minimum):
+def choose(title, disks, protected, minimum, *, removable=False):
     print(f"\n{title}")
     allowed = {}
     for disk in disks:
-        reason = problem(disk, protected)
+        reason = problem(disk, protected, removable=removable)
         if reason is None and disk["size"] < minimum:
             reason = f"za mały, potrzeba {minimum // GIB} GiB"
         if reason:
@@ -166,11 +168,13 @@ def main():
     protected = protect_live(mounts())
     disks = [disk for disk in inventory() if disk["type"] == "disk"]
     target = choose("Wybierz dysk, na którym ma powstać Gentoo. Instalacja usunie z niego wszystkie dane.",
-                    disks, protected, MINIMUM_TARGET)
+                    disks, protected, MINIMUM_TARGET, removable=True)
     windows = bool(windows_partitions(members(target)))
     if windows:
         confirm(target, "Na tym dysku jest Windows. Instalacja usunie go razem ze wszystkimi plikami. "
                         "Nie da się tego cofnąć.", "USUN WINDOWS")
+    elif target["rm"]:
+        confirm(target, "Instalacja usunie WSZYSTKIE dane z tego pendrive'a.", "WYMAZ " + target["name"])
     alias = stable_alias(target["path"])
     device = workspace_device([disk for disk in disks if disk is not target], protected)
     WORKSPACE.mkdir(mode=0o700, exist_ok=True)

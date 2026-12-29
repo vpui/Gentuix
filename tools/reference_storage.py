@@ -295,8 +295,10 @@ def identity(by_id, workspace, *, exclusive=False):
             raise Refusal("The chosen path does not refer to a block device.")
         number = device_number(info)
         directory = sys_block(number)
-        if (directory / "partition").exists() or read(directory / "ro") != "0" or read(directory / "removable") != "0":
-            raise Refusal("The target is read-only, removable, or a partition.")
+        if (directory / "partition").exists() or read(directory / "ro") != "0":
+            raise Refusal("The target is read-only or a partition.")
+        if read(directory / "removable") != "0" and not physical_machine():
+            raise Refusal("A removable target is supported only on a physical computer.")
         if not (directory / "slaves").is_dir() or any((directory / "slaves").iterdir()):
             raise Refusal("Stacked or unidentified block targets are outside the reference path.")
         check_in_use(number, directory, protected)

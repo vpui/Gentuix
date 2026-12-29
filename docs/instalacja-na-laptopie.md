@@ -1,6 +1,6 @@
 # Próba na laptopie z grafiką Intel
 
-Instrukcja prowadzi przez instalację na **zewnętrznym dysku USB**. Windows na dysku wewnętrznym zostaje nietknięty. Instalator nie potrafi zachować Windows, jeżeli jako cel wybierzesz ten sam dysk.
+Instrukcja prowadzi przez instalację na **zewnętrznym dysku USB** albo dużym pendrivie. Windows na dysku wewnętrznym zostaje nietknięty. Instalator nie potrafi zachować Windows, jeżeli jako cel wybierzesz ten sam dysk.
 
 Jeżeli masz tylko jeden pendrive, zacznij od [gotowego systemu na pendrivie](obraz-na-pendrive.md). Nie wymaga on dodatkowych dysków.
 
@@ -11,8 +11,8 @@ Jeżeli masz tylko jeden pendrive, zacznij od [gotowego systemu na pendrivie](ob
 | Rzecz | Wymaganie |
 | --- | --- |
 | Pendrive na LiveGUI | co najmniej 8 GB. Jego zawartość zostanie usunięta |
-| Dysk docelowy | zewnętrzny SSD lub HDD na USB, co najmniej 64 GB. Jego zawartość zostanie usunięta. Zwykły pendrive jest odrzucany jako nośnik wymienny |
-| Dysk roboczy | drugi zewnętrzny dysk, co najmniej 64 GB. Jego zawartość zostanie usunięta |
+| Dysk docelowy | zewnętrzny SSD lub HDD na USB, co najmniej 64 GB, albo osobny pendrive tej wielkości. Jego zawartość zostanie usunięta. Wybór pendrive'a trzeba potwierdzić wpisaniem `WYMAZ` i nazwy urządzenia |
+| Dysk roboczy | drugi zewnętrzny dysk, co najmniej 64 GB, nie pendrive. Jego zawartość zostanie usunięta |
 | Internet | kabel albo Wi-Fi w LiveGUI |
 | Czas | Xfce zwykle poniżej godziny, Hyprland kilka godzin. Laptop podłączony do zasilania |
 

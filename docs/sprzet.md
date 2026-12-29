@@ -62,7 +62,7 @@ Wymagania:
 ./gentoo-installer --live-install
 ```
 
-3. Wybierz z listy dysk docelowy, a potem dysk roboczy. Program pokazuje model, pojemność i zawartość każdego dysku. Niedostępne są nośnik live, zamontowane dyski i pendrive'y. Dysk roboczy zostanie sformatowany dopiero po wpisaniu podanego zdania. Dysk z etykietą `GENTUIX_WORK` jest używany ponownie bez formatowania.
+3. Wybierz z listy dysk docelowy, a potem dysk roboczy. Program pokazuje model, pojemność i zawartość każdego dysku. Niedostępne są nośnik live i zamontowane dyski. Pendrive może być tylko dyskiem docelowym i wymaga osobnego potwierdzenia. Dysk roboczy zostanie sformatowany dopiero po wpisaniu podanego zdania. Dysk z etykietą `GENTUIX_WORK` jest używany ponownie bez formatowania.
 4. Otworzy się kreator. Wybierz sterowniki, pulpit, konto i ten sam dysk docelowy, a następnie **Przygotuj instalację**. Przygotowanie Hyprlanda obejmuje kompilację i może trwać kilka godzin.
 5. Przed zatwierdzeniem porównaj identyfikator dysku w planie. Po zakończeniu wyłącz komputer i odłącz nośnik live oraz dysk roboczy.
 

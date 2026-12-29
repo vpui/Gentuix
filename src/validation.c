@@ -69,7 +69,7 @@ GArray *validate_config(const InstallConfig *config, const DesktopProfile *profi
     const Disk *disk = hardware_disk(hardware, disk_name);
     if (!*disk_name)
         issue(issues, "issue.disk_missing", PAGE_STORAGE, TRUE);
-    else if (!disk || disk->read_only || disk->removable || disk->in_use)
+    else if (!disk || disk->read_only || disk->in_use)
         issue(issues, "issue.disk_rejected", PAGE_STORAGE, TRUE);
     else {
         if (!disk->use_known)

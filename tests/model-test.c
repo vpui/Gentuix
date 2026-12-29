@@ -312,6 +312,12 @@ static void target_change_invalidates_selection(void)
     g_assert_cmpstr(execution_blocker(unknown), ==, "review.invalid");
     disk.use_known = TRUE;
 
+    // The worker decides whether this computer may be installed on a flash drive.
+    disk.removable = TRUE;
+    g_autoptr(DraftPlan) flash_drive = plan_build(&config, profile, &hardware);
+    g_assert_false(has_issue(flash_drive->issues, "issue.disk_rejected"));
+    disk.removable = FALSE;
+
     disk.logical_sector_bytes = 4096;
     g_autoptr(DraftPlan) changed_geometry = plan_build(&config, profile, &hardware);
     g_assert_true(has_issue(changed_geometry->issues, "issue.disk_changed"));

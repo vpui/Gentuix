@@ -170,7 +170,7 @@ class ReferenceWorkerTests(unittest.TestCase):
             self.assertIn("./etc/portage/make.conf", members)
             self.assertFalse(any(name.startswith("./etc/portage/gnupg") for name in members))
 
-    def inspect_disk(self, replies):
+    def inspect_disk(self, replies, removable="0"):
         """Run identity() against a sysfs fixture whose udev answers arrive in the given order."""
         clock = [0.0]
         queries = []
@@ -186,7 +186,7 @@ class ReferenceWorkerTests(unittest.TestCase):
             disk.write_bytes(bytes(4096))
             block = root / "block"
             (block / "slaves").mkdir(parents=True)
-            for name, value in (("ro", "0"), ("removable", "0"), ("size", "8")):
+            for name, value in (("ro", "0"), ("removable", removable), ("size", "8")):
                 (block / name).write_text(value)
             with patch.multiple(
                 reference_storage, mounts=Mock(), protect_live=Mock(return_value=set()), workspace_mount=Mock(),
@@ -201,6 +201,16 @@ class ReferenceWorkerTests(unittest.TestCase):
                     return facts, clock[0]
                 except Refusal as error:
                     return error, clock[0]
+
+    def test_removable_target_is_accepted_only_on_a_physical_machine(self):
+        for physical in (True, False):
+            with self.subTest(physical=physical), \
+                    patch.object(reference_storage, "physical_machine", return_value=physical):
+                result, _ = self.inspect_disk(["ID_SERIAL=Samsung_Flash_Drive_0123-0:0\n"], removable="1")
+                if physical:
+                    self.assertEqual(result["stable_id"], "serial:Samsung_Flash_Drive_0123-0:0")
+                else:
+                    self.assertIn("removable", str(result))
 
     def test_disk_identity_waits_for_a_late_udev_record(self):
         facts, elapsed = self.inspect_disk(["", "", "ID_SERIAL=VBOX_HARDDISK_VB1\n"])

@@ -226,9 +226,11 @@ static GtkWidget *field(Wizard *wizard, enum Option option)
         append_item(input, "", tr(&wizard->text, "lookup.blank"));
         for (guint i = 0; i < wizard->hardware->disks->len; ++i) {
             const Disk *disk = g_ptr_array_index(wizard->hardware->disks, i);
-            if (!disk->read_only && !disk->removable && disk->use_known && !disk->in_use) {
+            if (!disk->read_only && disk->size_bytes && disk->use_known && !disk->in_use) {
                 g_autofree char *title = disk_title(disk);
-                append_item(input, disk->name, title);
+                g_autofree char *caption = disk->removable ?
+                    g_strdup_printf("%s  ·  %s", title, tr(&wizard->text, "hardware.removable")) : g_strdup(title);
+                append_item(input, disk->name, caption);
             }
         }
         break;

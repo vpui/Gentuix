@@ -1,6 +1,6 @@
 # Hyprland jako priorytetowy profil docelowy
 
-> Od `0.3.2-dev.36` instalator używa stage3 `20261220T170102Z` i drzewa Gentoo `f5a036f`. Opisane niżej wyniki dotyczą wcześniejszych przypięć. Przygotowanie Hyprlanda na nowym drzewie nie zostało sprawdzone. `dev.38` zmienia zależność `sdbus-c++` z 2.3.1 na 2.4.0, ponieważ starszej wersji nie ma już w tym drzewie.
+> Od `0.3.2-dev.36` instalator używa stage3 `20261220T170102Z` i drzewa Gentoo `f5a036f`. Na tych przypięciach `dev.40` przygotował i zainstalował Hyprland 29 grudnia 2026. [Wynik](hyprland-vm.md#powtórzenie-na-grudniowym-drzewie). Szczegółowe wyniki niżej dotyczą wcześniejszych przypięć.
 
 **Status · rozruch i logowanie potwierdzone dla wariantu VirtualBox.** Lokalny `0.3.2-dev.3` zainstalował Hyprland 0.57.2 z oficjalnego Minimal, a po odłączeniu ISO zalogował użytkownika przez SDDM i UWSM przy pierwszym rozruchu i po restarcie. Próba używała przygotowanego zestawu pakietów, systemd, UEFI, ext4 i VMSVGA bez 3D. Poniżej znajduje się konfiguracja referencyjna oraz opcje, które nadal wymagają osobnej kwalifikacji. [Próba kreatora](kreator-instalacja.md#stan-kwalifikacji) · [Testy sesji i informacje o VM](hyprland-vm.md)
 

@@ -4,6 +4,18 @@ Gentoo z Hyprlandem 0.57.2 zainstalowano na dedykowanym VDI i uruchomiono bez IS
 
 [Sesja po końcowym rozruchu, wynik kontroli, sudo i powiadomienie](hyprland-vm-probe.png) · [Thunar uruchomiony przez Rofi](hyprland-vm-desktop.png) · [okno polkit](hyprland-vm-polkit.png) · [wyniki testów funkcjonalnych](hyprland-vm-functional.png)
 
+## Powtórzenie na grudniowym drzewie
+
+29 grudnia 2026 `0.3.2-dev.40` powtórzył całą ścieżkę w VirtualBox: oficjalny Minimal `20261220`, drzewo Gentoo `f5a036f`, jądro 6.18.68 i ta sama rewizja `hyproverlay`. Maszyna miała jeden vCPU, 4096 MiB RAM, 4 GiB swapu, UEFI i VMSVGA bez 3D.
+
+- Przygotowanie objęło 191 pakietów i trwało około 2 godzin i 20 minut. Przed startem wymaga 20 GiB wolnego miejsca w przestrzeni roboczej.
+- Pierwsza próba zatrzymała się przed budową, ponieważ Gentoo przeniosło `gui-apps/foot` do `gui-terms/foot`. `dev.40` używa nowej nazwy, a cotygodniowa kontrola pakietów obejmuje oficjalną część przepisu.
+- Polski kreator po kexec pokazał do wyboru wyłącznie pusty dysk 40 GiB. Instalacja zajęła około 3 minut.
+- Po odłączeniu płyt i dysku roboczego system uruchomił się z samego dysku do SDDM. Sesja Hyprland przez UWSM pokazała pasek i tapetę, a Super+Enter otworzył Foot.
+- [Sonda sesji](../tools/hyprland-live-probe.sh) zaliczyła wszystkie 13 kontroli: sesję Wayland, UEFI i ext4, wersję kompozytora, wyjście obrazu, wejście, usługi, PipeWire, sieć, HTTPS, oba portale, czcionkę i schowek. Żadna usługa systemu ani użytkownika nie zgłosiła błędu.
+
+Próba objęła jeden rozruch z dysku. Nie powtórzono testów restartu, polkit, nagrania dźwięku ani przechwytywania ekranu opisanych niżej.
+
 ## Maszyna i zakres
 
 | Pole | Parametry próby |

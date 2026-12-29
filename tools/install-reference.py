@@ -647,6 +647,8 @@ def configure(root, configuration, volumes, password):
             write_target(network / "20-wired.network", "[Match]\nType=ether\n\n[Network]\nDHCP=yes\n")
             enable_service(root, "systemd-networkd.service")
         enable_service(root, "systemd-resolved.service")
+        # The machine-id written above skips the first-boot presets, which would enable this service.
+        run("chroot", str(root), "systemctl", "--root=/", "enable", "systemd-timesyncd.service")
         resolv = root / "etc/resolv.conf"
         if resolv.exists() or resolv.is_symlink():
             resolv.unlink()

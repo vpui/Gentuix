@@ -4,7 +4,7 @@ Instrukcja prowadzi przez instalację na **zewnętrznym dysku USB**. Windows na 
 
 Jeżeli masz tylko jeden pendrive, zacznij od [gotowego systemu na pendrivie](obraz-na-pendrive.md). Nie wymaga on dodatkowych dysków.
 
-**Stan:** instalację Gentoo z Xfce na dysku USB i rozruch z samego tego dysku sprawdzono w QEMU 29 grudnia 2026. Na fizycznym laptopie nie wykonano jeszcze żadnej próby.
+**Stan:** instalację Gentoo z Xfce na dysku USB i rozruch z samego tego dysku sprawdzono w QEMU 29 grudnia 2026. Na fizycznym laptopie uruchomiono dotąd tylko gotowy system z pendrive'a, bez instalacji.
 
 ## Co przygotować
 
@@ -48,6 +48,7 @@ Jeżeli masz tylko jeden pendrive, zacznij od [gotowego systemu na pendrivie](ob
 - obraz i płynność. `ls /dev/dri` powinno pokazać `renderD128`, a `lsmod | grep -E 'i915|xe'` sterownik Intel,
 - Wi-Fi, Bluetooth, głośniki, mikrofon i słuchawki,
 - klawisze głośności i jasności, touchpad, zamknięcie klapy i wybudzenie,
+- godzina. Jeżeli jest przesunięta, a na komputerze zostaje Windows, [ustaw czas lokalny](obraz-na-pendrive.md#zegar-przesunięty-o-godzinę-lub-dwie),
 - `systemctl --failed` i `systemctl --user --failed` bez wpisów.
 
 Aby wrócić do Windows, wyłącz laptop, odłącz dysk z Gentoo i włącz ponownie Secure Boot.

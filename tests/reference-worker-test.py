@@ -510,6 +510,8 @@ class ReferenceWorkerTests(unittest.TestCase):
                 self.assertIn("LC_TIME=en_US.UTF-8\n", (root / "etc/locale.conf").read_text())
                 self.assertEqual((root / "etc/vconsole.conf").read_text(), "KEYMAP=us\n")
                 run.assert_any_call("chroot", str(root), "systemctl", "--root=/", "set-default", "multi-user.target")
+                # The prepared machine-id skips systemd's first-boot presets, which would enable this service.
+                run.assert_any_call("chroot", str(root), "systemctl", "--root=/", "enable", "systemd-timesyncd.service")
                 identities.append(contents)
             self.assertNotEqual(*identities)
         authentication = [call for call in run.call_args_list if call.args[2] in {"chpasswd", "passwd"}]

@@ -2,7 +2,7 @@
 
 Instrukcja prowadzi do pendrive'a, z którego uruchomisz gotowe Gentoo na komputerze z grafiką Intel albo AMD. System powstaje w VirtualBoxie na pustym dysku wirtualnym, a potem kopiujesz ten dysk na pendrive. Dysk wewnętrzny komputera pozostaje nietknięty, więc to najprostszy sposób na sprawdzenie sprzętu przed instalacją.
 
-**Stan na 29 grudnia 2026:** obraz z Hyprlandem zbudowano w VirtualBoxie w nieco ponad 2 godziny na dwóch rdzeniach i 4,5 GB pamięci. System wystartował z tego dysku, a systemd nie zgłosił błędów usług. Obraz z Xfce uruchomiono w QEMU z emulowanego pendrive'a. Na fizycznym komputerze nie wykonano jeszcze żadnej próby.
+**Stan na 29 grudnia 2026:** obraz z Hyprlandem zbudowano w VirtualBoxie w nieco ponad 2 godziny na dwóch rdzeniach i 4,5 GB pamięci. System wystartował z tego dysku, a systemd nie zgłosił błędów usług. Obraz z Xfce uruchomiono w QEMU z emulowanego pendrive'a. Tego samego dnia obraz z Hyprlandem uruchomiono z pendrive'a na laptopie z Intel Core i3-1115G4. Sesja działała na sterowniku `i915` z akceleracją, a systemd nie zgłosił błędów usług. Zegar był przesunięty o godzinę. Wi-Fi, dźwięk, Bluetooth i usypianie czekają na sprawdzenie.
 
 ## Co przygotować
 
@@ -56,6 +56,16 @@ Program działa tylko w maszynie wirtualnej i przyjmuje wyłącznie pusty dysk d
 3. Zaloguj się na konto podane przy budowie. Listę rzeczy do sprawdzenia zawiera [instrukcja dla laptopa](instalacja-na-laptopie.md#co-sprawdzić-po-zalogowaniu).
 
 Po próbie wyłącz komputer, wyjmij pendrive i włącz ponownie Secure Boot.
+
+### Zegar przesunięty o godzinę lub dwie
+
+Windows zapisuje w zegarze komputera czas lokalny, a Gentoo odczytuje go jako UTC. Jeżeli na tym komputerze zostaje Windows, wpisz w terminalu Gentoo:
+
+```sh
+timedatectl set-local-rtc 1 --adjust-system-clock
+```
+
+Bez tego Gentoo poprawi godzinę po połączeniu z internetem, ale przestawi zegar komputera na UTC i zły czas pokaże Windows.
 
 ## Ograniczenia
 

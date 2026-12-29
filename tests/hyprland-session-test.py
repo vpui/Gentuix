@@ -28,12 +28,13 @@ class HyprlandSessionTest(unittest.TestCase):
                  "example:x:1234:1234:Example:/home/example:/bin/bash\n")
         for cpv, repository in session.PACKAGES:
             self.put(f"var/db/pkg/{cpv}/repository", repository + "\n")
+        self.put(f"{session.SYSTEM_UNIT_DIR}/bluetooth.service", "")
         self.put(f"var/db/pkg/{session.GTK_POLKIT_CPV}/repository", "gentoo\n")
         self.put(session.GTK_POLKIT_EXECUTABLE.lstrip("/"), "", 0o755)
         self.put(f"var/db/pkg/{session.HYPRLAND_CPV}/USE", "systemd uwsm guiutils lua_single_target_lua5-4\n")
         for executable in (
             "Hyprland", "foot", "rofi", "hyprctl", "hyprlock", "mako", "nm-applet", "nmtui",
-            "pavucontrol", "qt6ct", "start-hyprland", "swaybg", "systemctl", "uwsm", "waybar", "Xorg",
+            "light", "pavucontrol", "qt6ct", "start-hyprland", "swaybg", "systemctl", "uwsm", "waybar", "wpctl", "Xorg",
         ):
             self.put(f"usr/bin/{executable}", "", 0o755)
         for unit in (
@@ -92,8 +93,11 @@ class HyprlandSessionTest(unittest.TestCase):
         rule = self.root / session.POLKIT_ADMIN_RULE_PATH
         self.assertIn('return ["unix-group:wheel"]', rule.read_text())
         self.assertEqual((rule.stat().st_uid, rule.stat().st_gid), (0, 0))
-        picker = self.root / session.VMSVGA_PICKER_PATH
-        self.assertIn(f"custom_picker_binary = /{session.VMSVGA_PICKER_PATH}", (config / "hypr/xdph.conf").read_text())
+        picker = self.root / session.PICKER_PATH
+        self.assertIn(f"custom_picker_binary = /{session.PICKER_PATH}", (config / "hypr/xdph.conf").read_text())
+        self.assertIn("force_shm = 1", (config / "hypr/xdph.conf").read_text())
+        self.assertNotIn("XF86", lua.read_text())
+        self.assertFalse((self.root / "etc/systemd/system/bluetooth.target.wants").exists())
         self.assertEqual((picker.stat().st_uid, picker.stat().st_mode & 0o777), (0, 0o755))
         self.assertEqual(os.readlink(units / "sockets.target.wants/pipewire-pulse.socket"),
                          f"/{session.USER_UNIT_DIR}/pipewire-pulse.socket")
@@ -105,6 +109,25 @@ class HyprlandSessionTest(unittest.TestCase):
         self.assertEqual((state.stat().st_uid, state.stat().st_gid), (219, 219))
         self.assertTrue((self.root / "etc/systemd/system/multi-user.target.wants/NetworkManager.service").is_symlink())
 
+    def test_real_graphics_use_the_gpu_and_laptop_controls(self):
+        session.configure_hyprland_session(self.root, "example", language="pl")
+        config = self.home / ".config"
+        env = (config / "uwsm/env-hyprland.d/50-gentoo-installer").read_text()
+        self.assertNotIn("LIBGL_ALWAYS_SOFTWARE", env)
+        self.assertNotIn("AQ_NO_ATOMIC", env)
+        lua = (config / "hypr/hyprland.lua").read_text()
+        for key in ("XF86AudioRaiseVolume", "XF86AudioMicMute", "XF86MonBrightnessDown", 'scale = "auto"'):
+            self.assertIn(key, lua)
+        self.assertNotIn("force_shm", (config / "hypr/xdph.conf").read_text())
+        self.assertIn('"battery"', (config / "waybar/config").read_text())
+        self.assertIn(session.GTK_POLKIT_SERVICE, (config / "systemd/user" / session.PROFILE_TARGET).read_text())
+        self.assertIn("bluetoothctl", (self.root / "usr/share/gentoo-installer/hyprland-first-start.txt").read_text())
+        self.assertTrue((self.root / "etc/systemd/system/bluetooth.target.wants/bluetooth.service").is_symlink())
+        (self.root / "usr/bin/light").unlink()
+        session.check_hyprland_stage(self.root, vmsvga_software=True)
+        with self.assertRaises(FileNotFoundError):
+            session.check_hyprland_stage(self.root)
+
     def test_tty_path_without_sddm_installed(self):
         (self.root / f"{session.SYSTEM_UNIT_DIR}/sddm.service").unlink()
         (self.root / "usr/share/wayland-sessions/hyprland-uwsm.desktop").unlink()
@@ -114,15 +137,16 @@ class HyprlandSessionTest(unittest.TestCase):
         env = (self.home / ".config/uwsm/env-hyprland.d/50-gentoo-installer").read_text()
         self.assertNotIn("LIBGL_ALWAYS_SOFTWARE", env)
         self.assertNotIn("AQ_NO_ATOMIC", env)
-        self.assertFalse((self.root / session.POLKIT_ADMIN_RULE_PATH).exists())
         self.assertFalse((self.root / "etc/systemd/system/display-manager.service").is_symlink())
 
     def test_preflight_validates_graphical_target_and_greeter_without_writes(self):
         session.check_hyprland_stage(self.root)
         agent = self.root / session.GTK_POLKIT_EXECUTABLE.lstrip("/")
         agent.unlink()
-        with self.assertRaises(FileNotFoundError):
-            session.check_hyprland_stage(self.root, vmsvga_software=True)
+        for software in (True, False):
+            with self.assertRaises(FileNotFoundError):
+                session.check_hyprland_stage(self.root, vmsvga_software=software)
+        self.put(session.GTK_POLKIT_EXECUTABLE.lstrip("/"), "", 0o755)
         default = self.root / session.SYSTEM_UNIT_DIR / "default.target"
         default.unlink()
         default.symlink_to("multi-user.target")

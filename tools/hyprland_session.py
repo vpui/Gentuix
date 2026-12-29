@@ -26,12 +26,7 @@ GTK_POLKIT_CPV = "gnome-extra/polkit-gnome-0.105-r2"
 GTK_POLKIT_EXECUTABLE = "/usr/libexec/polkit-gnome-authentication-agent-1"
 GTK_POLKIT_AUTOSTART = "autostart/polkit-gnome-authentication-agent-1.desktop"
 GTK_POLKIT_HIDE_AUTOSTART = "[Desktop Entry]\nType=Application\nName=Polkit authentication agent\nHidden=true\n"
-VMSVGA_PICKER_PATH = "usr/libexec/gentoo-installer-hyprland-share-picker"
-VMSVGA_SCREENCAST = f"""screencopy {{
-    force_shm = 1
-    custom_picker_binary = /{VMSVGA_PICKER_PATH}
-}}
-"""
+PICKER_PATH = "usr/libexec/gentoo-installer-hyprland-share-picker"
 USER_UNIT_DIR = "usr/lib/systemd/user"
 SYSTEM_UNIT_DIR = "usr/lib/systemd/system"
 LOGIN_COMMAND = f"uwsm start -e -D Hyprland {SESSION_ENTRY}"
@@ -73,6 +68,11 @@ At the SDDM login screen choose Hyprland (uwsm-managed).
 To start it after logging in at a local TTY, run:
     {LOGIN_COMMAND}
 """
+START_GUIDE_HARDWARE = """
+The volume, microphone and brightness keys work, also on the lock screen.
+Swipe with three fingers on the touchpad to change the workspace.
+Pair Bluetooth devices with bluetoothctl in the terminal.
+"""
 START_GUIDE_PL = f"""Hyprland w Gentoo
 
 Super+Enter       Terminal
@@ -90,6 +90,11 @@ Przed wyłączeniem zapisz pracę i uruchom systemctl poweroff w terminalu.
 Na ekranie SDDM wybierz Hyprland (uwsm-managed).
 Po zalogowaniu w lokalnej konsoli TTY sesję uruchamia polecenie
     {LOGIN_COMMAND}
+"""
+START_GUIDE_HARDWARE_PL = """
+Klawisze głośności, mikrofonu i jasności działają też przy zablokowanym ekranie.
+Przesunięcie trzema palcami po touchpadzie zmienia obszar roboczy.
+Urządzenia Bluetooth sparujesz poleceniem bluetoothctl w terminalu.
 """
 LOCK_COMMAND = f"/usr/bin/systemctl --user start {LOCK_SERVICE}"
 IDLE_CONFIG = f"""general {{
@@ -140,9 +145,16 @@ PANEL_CONFIG = {
     "clock": {"format": "{:%H:%M}", "tooltip-format": "{:%A, %d %B %Y}"},
     "tray": {"spacing": 9},
 }
+HARDWARE_PANEL = {
+    "modules-right": ["tray", "wireplumber", "battery"],
+    "wireplumber": {"format": "Vol {volume}%", "format-muted": "Muted", "on-click": "/usr/bin/pavucontrol"},
+    "battery": {"format": "Bat {capacity}%", "format-charging": "Bat {capacity}% +",
+                "states": {"warning": 25, "critical": 10}},
+}
 PANEL_STYLE = """* { font-family: Noto Sans, sans-serif; font-size: 13px; }
 window#waybar { background: #182635; color: #f5f8fc; }
-#clock, #tray { padding: 4px 12px; }
+#clock, #tray, #wireplumber, #battery { padding: 4px 12px; }
+#battery.critical:not(.charging) { background: #c4314b; }
 """
 
 
@@ -314,12 +326,14 @@ def check_sddm(target):
 
 
 def check_packages(target, login, vmsvga_software):
-    packages = PACKAGES + ((GTK_POLKIT_CPV, "gentoo"),) if vmsvga_software else PACKAGES
-    for cpv, repository in packages:
+    for cpv, repository in (*PACKAGES, (GTK_POLKIT_CPV, "gentoo")):
         if target.read(f"var/db/pkg/{cpv}/repository", limit=64).decode().strip() != repository:
             raise ValueError(f"Wrong installed repository for {cpv}.")
-    if vmsvga_software:
-        target.require_file(GTK_POLKIT_EXECUTABLE.lstrip("/"), executable=True)
+    target.require_file(GTK_POLKIT_EXECUTABLE.lstrip("/"), executable=True)
+    if not vmsvga_software:
+        for executable in ("light", "wpctl"):
+            target.require_file(f"usr/bin/{executable}", executable=True)
+        target.require_file(f"{SYSTEM_UNIT_DIR}/bluetooth.service")
     compositor_use = set(target.read(f"var/db/pkg/{HYPRLAND_CPV}/USE").decode().split())
     if not {"systemd", "uwsm", "guiutils", "lua_single_target_lua5-4"} <= compositor_use or "hyprpm" in compositor_use:
         raise ValueError("The installed compositor USE flags do not match the session profile.")
@@ -359,14 +373,20 @@ def check_hyprland_stage(root, *, login="sddm", vmsvga_software=False):
         check_packages(target, login, vmsvga_software)
 
 
-def read_vmsvga_picker():
+def read_picker():
     script = Path(__file__).with_name("hyprland-share-picker.py").read_text(encoding="utf-8")
     if not script.startswith("#!/usr/bin/python3\n"):
-        raise ValueError("The packaged VMSVGA screen picker is invalid.")
+        raise ValueError("The packaged screen picker is invalid.")
     return script
 
 
-def render_compositor(monitors, xkb_layouts, xkb_variants, xkb_options, natural_scroll, pointer_speed):
+def screencast_config(vmsvga_software):
+    shared_memory = "    force_shm = 1\n" if vmsvga_software else ""
+    return f"screencopy {{\n{shared_memory}    custom_picker_binary = /{PICKER_PATH}\n}}\n"
+
+
+def render_compositor(monitors, xkb_layouts, xkb_variants, xkb_options, natural_scroll, pointer_speed,
+                      hardware=False):
     script = Path(__file__).with_name("render-hyprland.py")
     argv = [
         sys.executable, "-I", str(script), f"--installed-cpv={HYPRLAND_CPV}", "--systemd-services",
@@ -376,14 +396,16 @@ def render_compositor(monitors, xkb_layouts, xkb_variants, xkb_options, natural_
     argv.extend(f"--monitor={monitor}" for monitor in monitors)
     if natural_scroll:
         argv.append("--natural-scroll")
+    if hardware:
+        argv.append("--hardware")
     rendered = subprocess.run(argv, capture_output=True, text=True, check=False)
     if rendered.returncode:
         raise ValueError(rendered.stderr.strip())
     return rendered.stdout
 
 
-def profile_unit(polkit_agent):
-    wants = " ".join((polkit_agent, "hypridle.service", "mako.service", *SESSION_APPS))
+def profile_unit():
+    wants = " ".join((GTK_POLKIT_SERVICE, "hypridle.service", "mako.service", *SESSION_APPS))
     return f"""[Unit]
 Description=Gentoo Hyprland session services
 DefaultDependencies=no
@@ -415,15 +437,18 @@ def configure_hyprland_session(root, username, *, login="sddm", xkb_layouts="us"
                               natural_scroll=False, pointer_speed="0", language="en",
                               vmsvga_software=False):
     """Write configuration for a user already created by the installer."""
-    guide = {"en": START_GUIDE, "pl": START_GUIDE_PL}.get(language)
-    if guide is None:
+    guides = {"en": (START_GUIDE, START_GUIDE_HARDWARE), "pl": (START_GUIDE_PL, START_GUIDE_HARDWARE_PL)}.get(language)
+    if guides is None:
         raise ValueError("The first-start guide is available in English and Polish.")
-    picker = read_vmsvga_picker() if vmsvga_software else None
+    guide = guides[0] if vmsvga_software else "".join(guides)
+    panel = PANEL_CONFIG if vmsvga_software else {**PANEL_CONFIG, **HARDWARE_PANEL}
+    picker = read_picker()
     with open_target(root) as target:
         home, owner = account_home(target, username)
         check_packages(target, login, vmsvga_software)
         compositor = render_compositor(
             monitors, xkb_layouts, xkb_variants, xkb_options, natural_scroll, pointer_speed,
+            hardware=not vmsvga_software,
         )
         config = f"{home}/.config"
         units = f"{config}/systemd/user"
@@ -437,29 +462,29 @@ def configure_hyprland_session(root, username, *, login="sddm", xkb_layouts="us"
             "hypr/hypridle.conf": IDLE_CONFIG,
             "hypr/hyprlock.conf": LOCK_CONFIG,
             "xdg-desktop-portal/hyprland-portals.conf": PORTALS,
-            "waybar/config": json.dumps(PANEL_CONFIG, indent=2) + "\n",
+            "waybar/config": json.dumps(panel, indent=2) + "\n",
             "waybar/style.css": PANEL_STYLE,
             "gtk-3.0/settings.ini": "[Settings]\ngtk-font-name=Noto Sans 10\ngtk-cursor-theme-size=24\n",
             "uwsm/env-hyprland.d/50-gentoo-installer": environment,
-            f"systemd/user/{PROFILE_TARGET}": profile_unit(
-                GTK_POLKIT_SERVICE if vmsvga_software else "hyprpolkitagent.service",
-            ),
+            "hypr/xdph.conf": screencast_config(vmsvga_software),
+            f"systemd/user/{PROFILE_TARGET}": profile_unit(),
             f"systemd/user/{LOCK_SERVICE}": session_service("Lock Hyprland", "/usr/bin/hyprlock"),
-        }
-        if vmsvga_software:
-            user_files[GTK_POLKIT_AUTOSTART] = GTK_POLKIT_HIDE_AUTOSTART
-            user_files["hypr/xdph.conf"] = VMSVGA_SCREENCAST
-            user_files[f"systemd/user/{GTK_POLKIT_SERVICE}"] = session_service(
+            # hyprpolkitagent and the Qt picker crashed in the reference VM. Every profile uses the GTK agent and Rofi.
+            GTK_POLKIT_AUTOSTART: GTK_POLKIT_HIDE_AUTOSTART,
+            f"systemd/user/{GTK_POLKIT_SERVICE}": session_service(
                 "Hyprland authentication agent (GTK)", GTK_POLKIT_EXECUTABLE,
                 restart=True, environment="GDK_BACKEND=wayland",
-            )
+            ),
+        }
         for name, (description, command) in SESSION_APPS.items():
             user_files[f"systemd/user/{name}"] = session_service(description, command, restart=True)
         for path, content in user_files.items():
             target.write(f"{config}/{path}", content, owner)
-        if vmsvga_software:
-            target.write(POLKIT_ADMIN_RULE_PATH, POLKIT_ADMIN_RULE, (0, 0))
-            target.write(VMSVGA_PICKER_PATH, picker, (0, 0), mode=0o755)
+        target.write(POLKIT_ADMIN_RULE_PATH, POLKIT_ADMIN_RULE, (0, 0))
+        target.write(PICKER_PATH, picker, (0, 0), mode=0o755)
+        if not vmsvga_software:
+            target.link("etc/systemd/system/bluetooth.target.wants/bluetooth.service",
+                        f"/{SYSTEM_UNIT_DIR}/bluetooth.service", (0, 0))
         target.write("usr/share/gentoo-installer/hyprland-first-start.txt", guide, (0, 0))
         target.write("etc/NetworkManager/conf.d/20-gentoo-installer.conf",
                      "[main]\ndns=systemd-resolved\n", (0, 0))

@@ -16,12 +16,12 @@ import tarfile
 from tempfile import TemporaryDirectory
 
 from hyprland_session import check_hyprland_stage, render_compositor
+from reference_profiles import HYPRLAND_VARIANT, online_material
 from reference_storage import Refusal, check_fixture, mounts, protect_live
 
 HERE = Path(__file__).resolve().parent
 OVERLAY_REVISION = "36437e0f1cca16bddf46b31d2487270ea30a3fff"
 OVERLAY_SHA256 = "d93f7be2ffee2788fa84a341078b9cc27aa0afc1da8176da819c766f8dc2b245"
-VARIANT = "sddm-uwsm-vmsvga"
 KEYWORDS = (
     "=dev-cpp/glaze-8.1.0::gentoo",
     "=dev-cpp/sdbus-c++-2.4.0::gentoo",
@@ -91,11 +91,26 @@ gui-apps/slurp::gentoo
 gui-apps/wl-clipboard::gentoo
 x11-themes/adwaita-icon-theme::gentoo
 """
+# A physical computer keeps the Mesa drivers of its hardware profile and gets backlight and volume controls.
+HARDWARE_USE = """dev-libs/light udev
+gui-apps/waybar pipewire
+"""
+HARDWARE_SET = """media-libs/mesa::gentoo[video_cards_intel]
+dev-libs/light::gentoo
+net-wireless/bluez::gentoo
+"""
+REFERENCE_MESA = "media-libs/mesa::gentoo[video_cards_vmware]\n"
 PORTAGE_OPTIONS = (
     "emerge", "--color=n", "--verbose", "--quiet-build=y", "--jobs=1", "--backtrack=20",
     "--complete-graph=y", "--with-bdeps=y", "--package-moves=n", "--binpkg-respect-use=y",
     "--autounmask=n", "--usepkg=y",
 )
+
+
+def package_policy(hardware=None):
+    if hardware is None:
+        return PORTAGE_USE, PORTAGE_SET
+    return PORTAGE_USE + HARDWARE_USE, PORTAGE_SET.replace(REFERENCE_MESA, "") + HARDWARE_SET
 
 
 def installed(root):
@@ -190,7 +205,7 @@ def package_baseline(root, recorded):
     return baseline
 
 
-def apply_package_policy(work, overlay, distfiles, jobs, prep):
+def apply_package_policy(work, overlay, distfiles, prep, hardware=None):
     if prep["digest"](overlay) != OVERLAY_SHA256:
         raise Refusal("Expected the audited, restricted Hyprland overlay archive.")
     with tarfile.open(overlay, "r|*") as archive:
@@ -205,12 +220,14 @@ def apply_package_policy(work, overlay, distfiles, jobs, prep):
     usefile = prep["usefile"]
     usefile(etc / "repos.conf/hyproverlay.conf",
             "[hyproverlay]\nlocation = /var/db/repos/hyproverlay\nmasters = gentoo\nauto-sync = no\n")
-    usefile(etc / "package.use/gentoo-installer-hyprland", PORTAGE_USE)
+    use, packages = package_policy(hardware)
+    usefile(etc / "package.use/gentoo-installer-hyprland", use)
     usefile(etc / "package.accept_keywords/gentoo-installer-hyprland",
             "".join(f"{atom} ~amd64\n" for atom in KEYWORDS))
-    usefile(etc / "sets/gentoo-installer-hyprland", PORTAGE_SET)
-    with (etc / "make.conf").open("a", encoding="ascii") as conf:
-        conf.write(f'\nVIDEO_CARDS="vmware"\nMAKEOPTS="-j{jobs}"\n')
+    usefile(etc / "sets/gentoo-installer-hyprland", packages)
+    if hardware is None:
+        with (etc / "make.conf").open("a", encoding="ascii") as conf:
+            conf.write('\nVIDEO_CARDS="vmware"\n')
     cache = work.root / "var/cache/distfiles"
     cache.mkdir(parents=True, exist_ok=True)
     for atom in KEYWORDS:
@@ -253,22 +270,25 @@ def temporary_dns(root, prep):
             saved.rename(dns)
 
 
-def resolve_and_merge(work, prep):
+def resolve_and_merge(work, prep, report=lambda stage: None):
     target = "@gentoo-installer-hyprland"
     with work.runtime(), temporary_dns(work.root, prep):
         work.chroot("getuto")
         online = work.chroot(*PORTAGE_OPTIONS, "--getbinpkg=y", "--pretend", target, capture=True)
+        report("fetch_packages")
         work.chroot(*PORTAGE_OPTIONS, "--getbinpkg=y", "--fetchonly", target)
+        report("verify_packages")
         cached = work.chroot(*PORTAGE_OPTIONS, "--getbinpkg=n", "--pretend", target, offline=True, capture=True)
         expected = transactions(cached)
         if transactions(online) != expected:
             raise Refusal("The cached transactions differ from the online resolver. See the preparation journal.")
         print(f"Identical online and offline Portage transactions: {len(expected)}", flush=True)
+        report("merge_packages")
         work.chroot(*PORTAGE_OPTIONS, "--getbinpkg=n", target, offline=True)
     return expected
 
 
-def verify_compositor_config(work):
+def verify_compositor_config(work, hardware=None):
     scratch = work.root / "tmp"
     if not scratch.is_dir() or scratch.is_symlink():
         raise Refusal("The prepared system needs a regular /tmp directory for the configuration check.")
@@ -279,11 +299,25 @@ def verify_compositor_config(work):
         inside = "/" + directory.relative_to(work.root).as_posix()
         with work.runtime():
             for layouts, options in (("us", ""), ("pl,us", "grp:alt_shift_toggle")):
-                config.write_text(render_compositor((), layouts, "", options, False, "0"), encoding="utf-8")
+                config.write_text(render_compositor((), layouts, "", options, False, "0",
+                                                    hardware=hardware is not None), encoding="utf-8")
                 config.chmod(0o644)
                 work.run("unshare", "--net", "chroot", "--userspec=65534:65534", "--groups=65534",
                          work.root, "env", f"HOME={inside}", f"XDG_RUNTIME_DIR={inside}",
                          "/usr/bin/Hyprland", "--verify-config", "-c", f"{inside}/{config.name}")
+
+
+def add_desktop(work, base, boot, overlay, distfiles, prep, *, hardware=None, report=lambda stage: None):
+    """Turn the prepared console system in work.root into Hyprland. Return the new package manifest."""
+    baseline = package_baseline(work.root, base["packages"])
+    apply_package_policy(work, overlay, distfiles, prep, hardware)
+    expected = resolve_and_merge(work, prep, report)
+    resolution = make_resolution(work.root, baseline, expected, prep["REVISION"])
+    check_hyprland_stage(work.root, vmsvga_software=hardware is None)
+    verify_compositor_config(work, hardware)
+    if prep["prepare_boot"](work) != boot:
+        raise Refusal("The package preparation changed the pinned boot chain.")
+    return resolution
 
 
 def main():
@@ -292,11 +326,10 @@ def main():
     parser.add_argument("--media", type=Path, default=Path("/mnt/gi-media"))
     parser.add_argument("--overlay-archive", type=Path, required=True)
     parser.add_argument("--distfiles", type=Path, required=True)
-    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
     os.umask(0o077)
     prep = run_path(str(HERE / "prepare-reference.py"))
-    args.material = prep["online_material"]("none", "systemd")
+    args.material = online_material("none", "systemd")
     worker = run_path(str(HERE / "install-reference.py"))
     check_fixture()
     worker["check_desktop_fixture"]("hyprland")
@@ -320,18 +353,11 @@ def main():
         print(f"Preparation journal: {work.log}", flush=True)
         work.root.chmod(0o755)
         work.unpack(worker["manifest_path"](workspace, base["system_tree"]["path"]), work.root)
-        baseline = package_baseline(work.root, base["dependency_resolution"]["packages"])
-        apply_package_policy(work, args.overlay_archive, args.distfiles, args.jobs, prep)
-        expected = resolve_and_merge(work, prep)
-        resolution = make_resolution(work.root, baseline, expected, prep["REVISION"])
-        check_hyprland_stage(work.root, vmsvga_software=True)
-        verify_compositor_config(work)
-        boot = prep["prepare_boot"](work)
-        if boot != base["boot"]:
-            raise Refusal("The package preparation changed the pinned boot chain.")
+        resolution = add_desktop(work, base["dependency_resolution"], base["boot"],
+                                 args.overlay_archive, args.distfiles, prep)
         tree = prep["snapshot"](work)
-        result = {**base, "desktop_profile": "hyprland", "desktop_variant": VARIANT,
-                  "system_tree": tree, "boot": boot, "resources": resources,
+        result = {**base, "desktop_profile": "hyprland", "desktop_variant": HYPRLAND_VARIANT,
+                  "system_tree": tree, "resources": resources,
                   "dependency_resolution": resolution, "journal": work.log.relative_to(workspace).as_posix()}
         prep["publish"](work, result, filename=output.name)
 

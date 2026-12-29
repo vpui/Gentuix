@@ -64,9 +64,24 @@ def lua_monitor(monitor):
     )
 
 
-def render(monitors, layouts, variants, options, natural_scroll, speed, *, systemd_services=False):
+# XF86 keys of a laptop or keyboard. They also work while the screen is locked.
+HARDWARE_KEYS = """local held = { locked = true, repeating = true }
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("/usr/bin/wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"), held)
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("/usr/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), held)
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("/usr/bin/wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
+hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("/usr/bin/wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), { locked = true })
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("/usr/bin/light -A 5"), held)
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("/usr/bin/light -N 1 && /usr/bin/light -U 5"), held)
+hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
+"""
+
+
+def render(monitors, layouts, variants, options, natural_scroll, speed, *, systemd_services=False, hardware=False):
     fallback = Monitor("", "preferred", "auto", Decimal(1))
-    monitors_lua = "\n".join(lua_monitor(monitor) for monitor in (fallback, *monitors))
+    default = lua_monitor(fallback)
+    if hardware:
+        default = default.replace("scale = 1 ", 'scale = "auto" ')
+    monitors_lua = "\n".join((default, *(lua_monitor(monitor) for monitor in monitors)))
     terminal = "foot"
     launcher = "rofi -show drun"
     lock = "hyprlock"
@@ -102,7 +117,7 @@ hl.bind(mod .. " + R", hl.dsp.exec_cmd({json.dumps(launcher)}))
 hl.bind(mod .. " + Q", hl.dsp.window.close())
 hl.bind(mod .. " + L", hl.dsp.exec_cmd({json.dumps(lock)}))
 hl.bind(mod .. " + SHIFT + E", hl.dsp.exec_cmd("uwsm stop"))
-{guide}for _, direction in ipairs({{"left", "right", "up", "down"}}) do
+{guide}{HARDWARE_KEYS if hardware else ""}for _, direction in ipairs({{"left", "right", "up", "down"}}) do
     hl.bind(mod .. " + " .. direction, hl.dsp.focus({{ direction = direction }}))
 end
 for workspace = 1, 9 do
@@ -125,6 +140,7 @@ def main():
     parser.add_argument("--natural-scroll", action="store_true")
     parser.add_argument("--pointer-speed", default="0")
     parser.add_argument("--systemd-services", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--hardware", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if args.installed_cpv != CANDIDATE_CPV:
@@ -147,7 +163,7 @@ def main():
 
     print(render(
         args.monitor, args.xkb_layouts, args.xkb_variants, args.xkb_options,
-        args.natural_scroll, speed, systemd_services=args.systemd_services,
+        args.natural_scroll, speed, systemd_services=args.systemd_services, hardware=args.hardware,
     ), end="")
 
 

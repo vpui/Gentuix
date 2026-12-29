@@ -47,7 +47,8 @@ def cases():
         for hardware in HARDWARE_PROFILES:
             if desktop != "none" or hardware == "open":
                 yield desktop, hardware, "systemd"
-    yield "hyprland", None, "systemd"
+    for hardware in (None, "open"):
+        yield "hyprland", hardware, "systemd"
 
 
 def unpack(work, sources, destination):
@@ -97,7 +98,7 @@ def resolve(module, workspace, run_dir, case, bases, from_source):
     prepare = module["prepare_packages"]
     try:
         if desktop == "hyprland":
-            return resolve_hyprland(module, work)
+            return resolve_hyprland(module, work, hardware)
         module["configure_portage"](work, desktop, init=init, hardware=hardware)
         with patch.dict(prepare.__globals__, resolution_transactions=captured):
             prepare(work, sources.kernel_artifact, {}, desktop, init=init, hardware=hardware,
@@ -119,22 +120,25 @@ def resolve(module, workspace, run_dir, case, bases, from_source):
     raise Refusal("Portage did not return a plan.")
 
 
-def resolve_hyprland(module, work):
+def resolve_hyprland(module, work, hardware):
     """Resolve the official packages of the Hyprland recipe. Its overlay is audited separately."""
     recipe = run_path(str(Path(__file__).with_name("prepare-hyprland.py")))
     usefile, etc = module["usefile"], work.root / "etc/portage"
-    module["configure_portage"](work, "none")
+    use, packages = recipe["package_policy"](hardware)
+    module["configure_portage"](work, "none", hardware=hardware)
     name = "gentoo-installer-hyprland"
-    usefile(etc / "package.use" / name, official_lines(recipe["PORTAGE_USE"]))
+    usefile(etc / "package.use" / name, official_lines(use))
     usefile(etc / "package.accept_keywords" / name,
             official_lines("".join(f"{atom} ~amd64\n" for atom in recipe["KEYWORDS"])))
-    usefile(etc / "sets" / name, official_lines(recipe["PORTAGE_SET"]))
-    with (etc / "make.conf").open("a", encoding="ascii") as conf:
-        conf.write('\nVIDEO_CARDS="vmware"\n')
+    usefile(etc / "sets" / name, official_lines(packages))
+    if hardware is None:
+        with (etc / "make.conf").open("a", encoding="ascii") as conf:
+            conf.write('\nVIDEO_CARDS="vmware"\n')
     with work.runtime(), recipe["temporary_dns"](work.root, module):
         work.chroot("getuto")
         output = work.chroot(*recipe["PORTAGE_OPTIONS"], "--getbinpkg=y", "--pretend",
-                             *module["REFERENCE_PACKAGES"], f"@{name}", capture=True)
+                             *module["REFERENCE_PACKAGES"],
+                             *(HARDWARE_PROFILES[hardware].packages if hardware else ()), f"@{name}", capture=True)
     recipe["transactions"](output)
     return output
 

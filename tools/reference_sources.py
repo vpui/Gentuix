@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import stat
 import subprocess
 import tarfile
@@ -173,22 +174,35 @@ def verify_kernel(path):
     verify_file(path, "sha512", KERNEL_ARTIFACT_SHA512, KERNEL_ARTIFACT_SIZE)
 
 
+OVERLAY_URL = "https://codeberg.org/hyproverlay/hyproverlay.git"
+
+
+class HyprlandSources(NamedTuple):
+    overlay: Path
+    distfiles: Path
+
+
 def run_fetch(*command, env=SAFE_ENV, timeout=630):
     subprocess.run(command, stdin=subprocess.DEVNULL, env=env, check=True, timeout=timeout)
 
 
 def fetch_file(path, directory, limit, verify):
+    fetch_url(path, [f"https://{mirror}{directory}{path.name}" for mirror in MIRRORS], limit, verify,
+              image=directory.startswith(AUTOBUILDS))
+
+
+def fetch_url(path, urls, limit, verify, *, image=False, options=()):
     failures = []
     refused = 0
     # Allow large files to complete over slower links. The idle guard still aborts stalled connections.
     seconds = max(120, min(3600, 60 + (limit + MIB - 1) // MIB * 2))
-    for mirror in MIRRORS:
-        url = f"https://{mirror}{directory}{path.name}"
+    for url in urls:
+        mirror = url.split("/")[2]
         try:
             run_fetch("curl", "--disable", "--fail", "--silent", "--show-error", "--proto", "=https",
                       "--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "30",
                       "--max-time", str(seconds), "--retry", "1", "--retry-max-time", str(seconds + 15),
-                      "--max-filesize", str(limit), "--output", str(path), url, timeout=seconds * 2 + 20)
+                      "--max-filesize", str(limit), *options, "--output", str(path), url, timeout=seconds * 2 + 20)
             verify(path)
             return
         except subprocess.CalledProcessError as error:
@@ -201,23 +215,29 @@ def fetch_file(path, directory, limit, verify):
             failures.append(f"{mirror}: {error}")
         path.unlink(missing_ok=True)
     advice = ""
-    if refused == len(MIRRORS) and directory.startswith(AUTOBUILDS):
+    if image and refused == len(urls):
         advice = (" Gentoo mirrors withdraw older images. As root, copy the stage3 and DIGESTS from the same Gentoo build "
                   f"to the workspace, for example as reference-sources/{path.name}, and retry.")
     raise Refusal(f"Could not acquire verified {path.name}. {'; '.join(failures)}{advice}")
 
 
-def fetch_repository(archive, pin):
-    repository = archive.parent / "repository.git"
-    env = {**SAFE_ENV, "HOME": str(archive.parent), "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
+def fetch_commit(repository, url, revision):
+    """Fetch one commit into a new bare repository. Return the command and environment for reading it."""
+    env = {**SAFE_ENV, "HOME": str(repository.parent), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
     git = ("git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
            "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30")
     run_fetch(*git, "init", "--quiet", "--bare", "--template=", str(repository), env=env)
     run_fetch(*git, "-C", str(repository), "fetch", "--quiet", "--depth=1", "--no-tags",
-              "--no-recurse-submodules", REPO_URL, pin.revision, env=env)
+              "--no-recurse-submodules", url, revision, env=env)
+    run_fetch(*git, "-C", str(repository), "update-ref", "--no-deref", "HEAD", revision, env=env)
+    return (*git, "-C", str(repository)), env
+
+
+def fetch_repository(archive, pin):
+    git, env = fetch_commit(archive.parent / "repository.git", REPO_URL, pin.revision)
     tar = archive.with_suffix("")
-    run_fetch(*git, "-C", str(repository), "archive", "--format=tar", f"--output={tar}", pin.revision, env=env)
+    run_fetch(*git, "archive", "--format=tar", f"--output={tar}", pin.revision, env=env)
     run_fetch("gzip", "-n", "-1", "--", str(tar))
 
 
@@ -285,3 +305,52 @@ def acquire(workspace, report, desktop="none", *, stage_pin=SYSTEMD_STAGE):
     report("fetch_kernel")
     download(paths.kernel_artifact.name, KERNEL_DIRECTORY, KERNEL_ARTIFACT_SIZE, verify_kernel)
     return paths
+
+
+def acquire_hyprland(workspace, report):
+    """Fetch the pinned Hyprland recipes and their upstream archives. The caller already owns the source cache."""
+    cache = workspace / "reference-sources"
+    protected_path(cache)
+    script = Path(__file__).with_name("resolve-hyprland.py")
+    protected_path(script)
+    audit = run_path(str(script))
+    revision = audit["HYPROVERLAY"]
+
+    def verify_overlay(path):
+        verify_file(path, "sha256", audit["HYPROVERLAY_EXPORT_SHA256"])
+
+    def fetch_overlay(path):
+        repository = path.parent / "overlay.git"
+        _, env = fetch_commit(repository, OVERLAY_URL, revision)
+        try:
+            audit["export_overlay"](repository, path, env)
+        except ValueError as error:
+            raise Refusal(f"The Hyprland repository differs from the audited export: {error}") from error
+
+    report("fetch_repository")
+    overlay = cached_file(cache, f"hyproverlay-{revision[:7]}.tar", fetch_overlay, verify_overlay)
+    records = overlay_records(overlay)
+    report("fetch_sources")
+    for source in audit["PUBLISHED_SOURCES"]:
+        size, checksum = records[source.filename]
+        cached_file(cache, source.filename,
+                    # GitHub serves these archives from a second host. Only the pinned hash is trusted.
+                    lambda path, source=source, size=size, checksum=checksum: fetch_url(
+                        path, [audit["source_url"](source)], size,
+                        lambda file: verify_file(file, "sha512", checksum, size),
+                        options=("--location", "--proto-redir", "=https", "--max-redirs", "3")),
+                    lambda path, size=size, checksum=checksum: verify_file(path, "sha512", checksum, size))
+    return HyprlandSources(overlay, cache)
+
+
+def overlay_records(overlay):
+    """Read the size and SHA-512 of each upstream archive from the verified recipes."""
+    records = {}
+    with tarfile.open(overlay) as archive:
+        for entry in archive:
+            if entry.name.endswith("/Manifest"):
+                for line in archive.extractfile(entry).read().decode("ascii").splitlines():
+                    fields = line.split()
+                    if fields and fields[0] == "DIST":
+                        records[fields[1]] = int(fields[2]), dict(zip(fields[3::2], fields[4::2]))["SHA512"]
+    return records

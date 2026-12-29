@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import shlex
 import shutil
 import stat
@@ -22,7 +23,7 @@ from reference_profiles import (CONSOLE_PROFILE, I3_CONFIG_PATH, I3_SESSION_CONF
                                 LXQT_OPENBOX_TEMPLATE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_NETWORK,
                                 OPENRC_CONSOLE_PROFILE, online_material, session_variant)
 from reference_sources import (KERNEL_ARTIFACT, KERNEL_ARTIFACT_SHA512, REPO as REVISION, OPENRC_STAGE, SYSTEMD_STAGE,
-                               Sources, acquire, repository_pin, verify_kernel, verify_repository, verify_stage)
+                               Sources, acquire, acquire_hyprland, repository_pin, verify_kernel, verify_repository, verify_stage)
 from reference_storage import Refusal, check_fixture, lock, mounts, protect_live, workspace_mount
 from reference_wizard import protected_path
 
@@ -508,7 +509,7 @@ def arguments(argv):
 
 
 def build_prepared(workspace, sources, resources, report, *, binary_cache_from=None, desktop="none", init="systemd",
-                   hardware=None):
+                   hardware=None, hyprland=None):
     name = online_material(desktop, init, hardware)
     require(name is not None, "No automatic preparation is defined for this desktop, init and hardware.")
     report("unpack_sources")
@@ -527,13 +528,21 @@ def build_prepared(workspace, sources, resources, report, *, binary_cache_from=N
     repository.chmod(0o755)
     require(not any(repository.iterdir()), "Stage3 already contains an unpinned Portage repository.")
     work.unpack(sources.repo_archive, repository)
-    configure_portage(work, desktop, init=init, hardware=hardware)
+    # Hyprland extends the console system with packages from its own audited repository.
+    base = "none" if hyprland else desktop
+    configure_portage(work, base, init=init, hardware=hardware)
     if binary_cache_from is not None:
         reuse_binary_cache(work, binary_cache_from)
     report("resolve_packages")
-    packages = prepare_packages(work, sources.kernel_artifact, installed_packages(work.root), desktop,
+    packages = prepare_packages(work, sources.kernel_artifact, installed_packages(work.root), base,
                                 init=init, hardware=hardware, report=report)
     boot = prepare_boot(work)
+    if hyprland:
+        script = Path(__file__).with_name("prepare-hyprland.py")
+        protected_path(script)
+        report("resolve_packages")
+        packages = run_path(str(script))["add_desktop"](work, packages, boot, hyprland.overlay, hyprland.distfiles,
+                                                        globals(), hardware=hardware, report=report)
     if desktop == "lxqt":
         seed_lxqt_openbox(work.root)
     if desktop == "i3":
@@ -554,7 +563,7 @@ def build_prepared(workspace, sources, resources, report, *, binary_cache_from=N
               "dependency_resolution": packages, "resources": resources,
               "journal": work.log.relative_to(workspace).as_posix(),
               "kernel_artifact": {"filename": KERNEL_ARTIFACT, "sha512": KERNEL_ARTIFACT_SHA512}}
-    if reference:
+    if reference or hyprland:
         result.update(desktop_profile=desktop, desktop_variant=session_variant(desktop, hardware))
     if hardware:
         result.update(desktop_profile=desktop, hardware_profile=hardware)
@@ -575,8 +584,9 @@ def prepare_official(workspace, report, binary_cache_from=None, *, desktop="none
     workspace_info(workspace)
     require_new_manifest(workspace, desktop, init=init, hardware=hardware)
     sources = acquire(workspace, report, desktop, stage_pin=OPENRC_STAGE if init == "openrc" else SYSTEMD_STAGE)
-    build_prepared(workspace, sources, workspace_info(workspace), report,
-                   binary_cache_from=binary_cache_from, desktop=desktop, init=init, hardware=hardware)
+    hyprland = acquire_hyprland(workspace, report) if desktop == "hyprland" else None
+    build_prepared(workspace, sources, workspace_info(workspace), report, binary_cache_from=binary_cache_from,
+                   desktop=desktop, init=init, hardware=hardware, hyprland=hyprland)
 
 
 def main(argv=None):

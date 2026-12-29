@@ -378,6 +378,46 @@ static void hardware_policy(Fixture *fixture, gconstpointer unused)
     refuses(fixture, PREPARED_UNSUPPORTED);
 }
 
+static void hyprland_hardware(Fixture *fixture, gconstpointer unused)
+{
+    (void)unused;
+    struct json_object *configuration = part(fixture->plan, "configuration");
+    struct json_object *resolution = part(fixture->plan, "dependency_resolution");
+    const char *const rows[][3] = {
+        {"=gnome-extra/polkit-gnome-0.105-r2::gentoo", "binary", ""},
+        {"=gui-apps/uwsm-0.27.1::gentoo", "source", ""},
+        {"=gui-libs/aquamarine-0.16.0::hyproverlay", "source", ""},
+        {"=gui-wm/hyprland-0.57.2::hyproverlay", "source", "guiutils lua_single_target_lua5-4 systemd uwsm"},
+        {"=media-libs/mesa-26.2.7::gentoo", "stage3", "video_cards_intel wayland"},
+        {"=sys-boot/shim-16.1_p7::gentoo", "binary", ""},
+        {"=sys-firmware/intel-microcode-20261110_p20261111::gentoo", "binary", ""},
+        {"=sys-firmware/sof-firmware-2026.09.2::gentoo", "binary", ""},
+        {"=sys-fs/cryptsetup-2.8.8::gentoo", "binary", ""},
+        {"=sys-kernel/linux-firmware-20261019::gentoo", "binary", ""},
+    };
+    add_desktop_package_rows(fixture, resolution, rows, G_N_ELEMENTS(rows));
+    set_string(resolution, "overlay_revision", "36437e0f1cca16bddf46b31d2487270ea30a3fff");
+    set_string(resolution, "overlay_sha256", "d93f7be2ffee2788fa84a341078b9cc27aa0afc1da8176da819c766f8dc2b245");
+    json_object_object_add(resolution, "exceptions", json_tokener_parse(
+        "[{\"atom\":\"=gui-apps/uwsm-0.27.1::gentoo\",\"keyword\":\"~amd64\"},"
+        "{\"atom\":\"=gui-libs/aquamarine-0.16.0::hyproverlay\",\"keyword\":\"~amd64\"},"
+        "{\"atom\":\"=gui-wm/hyprland-0.57.2::hyproverlay\",\"keyword\":\"~amd64\"}]"));
+    set_string(configuration, "desktop_profile", "hyprland");
+    set_string(configuration, "desktop_variant", "sddm-uwsm");
+    set_string(configuration, "hardware_profile", "open");
+    set_string(configuration, "licenses", "@FREE linux-fw-redistributable intel-ucode");
+    accepts(fixture, NULL);
+    fixture->facts.virtual_machine = PREPARED_NO;
+    fixture->facts.physical_machine_authorized = PREPARED_YES;
+    accepts(fixture, NULL);
+
+    set_string(configuration, "desktop_variant", "sddm-uwsm-vmsvga");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+    set_string(configuration, "desktop_variant", "sddm-uwsm");
+    set_string(configuration, "hardware_profile", "nvidia-595");
+    refuses(fixture, PREPARED_UNSUPPORTED);
+}
+
 static void set_operations(Fixture *fixture, const char *list)
 {
     struct json_object *operations = json_object_new_array();
@@ -872,6 +912,7 @@ int main(int argc, char **argv)
     g_test_add("/prepared/secure-boot", Fixture, NULL, setup, secure_boot, teardown);
     g_test_add("/prepared/openrc-console-policy", Fixture, NULL, setup, openrc_console_policy, teardown);
     g_test_add("/prepared/regional-preferences", Fixture, NULL, setup, regional_preferences, teardown);
+    g_test_add("/prepared/hyprland-hardware", Fixture, NULL, setup, hyprland_hardware, teardown);
     g_test_add("/prepared/hyprland-policy", Fixture, NULL, setup, hyprland_policy, teardown);
     g_test_add("/prepared/plasma-policy", Fixture, NULL, setup, plasma_policy, teardown);
     g_test_add("/prepared/gnome-policy", Fixture, NULL, setup, gnome_policy, teardown);

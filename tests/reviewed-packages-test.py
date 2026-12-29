@@ -79,7 +79,7 @@ class ReviewedPackagesTest(unittest.TestCase):
         extract = run_path(str(ROOT / "tools/survey-packages.py"))["official_lines"]
         self.assertEqual(extract("=a/b-1::hyproverlay x\nc/d::gentoo y\ne/f z\n"), "c/d::gentoo y\ne/f z\n")
         recipe = run_path(str(ROOT / "tools/prepare-hyprland.py"))
-        roots = extract(recipe["PORTAGE_SET"]).splitlines()
+        roots = extract(recipe["package_policy"]("open")[1]).splitlines()
         self.assertIn("gui-terms/foot::gentoo", roots)
         self.assertTrue(all("::gentoo" in atom for atom in roots))
 

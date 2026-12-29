@@ -239,6 +239,10 @@ I3_SESSION_FILES = LIGHTDM_SESSION_FILES | {
 }
 
 
+# tools/prepare-hyprland.py adds this desktop to the console system from a separately audited repository.
+HYPRLAND_VARIANT = "sddm-uwsm-vmsvga"
+
+
 class DesktopReference(NamedTuple):
     portage_profile: str
     variant: str
@@ -268,17 +272,19 @@ ONLINE_DESKTOPS = {
 MATERIAL_TREE = "f5a036f"
 ONLINE_MATERIALS = {"none": f"prepared-reference-{MATERIAL_TREE}.json",
                     **{desktop: f"prepared-{desktop}-{MATERIAL_TREE}.json" for desktop in ONLINE_DESKTOPS},
+                    "hyprland": f"prepared-hyprland-{MATERIAL_TREE}.json",
                     "lxqt": f"prepared-lxqt-{MATERIAL_TREE}-{LXQT_OPENBOX_SHA256[:8]}.json"}
 
 
 def session_variant(desktop, hardware):
     """The reference variants name their VMSVGA renderer. Hardware profiles use the same session without it."""
-    variant = ONLINE_DESKTOPS[desktop].variant
+    variant = HYPRLAND_VARIANT if desktop == "hyprland" else ONLINE_DESKTOPS[desktop].variant
     return variant.removesuffix("-vmsvga") if hardware else variant
 
 
 def hardware_supported(desktop, hardware):
-    return hardware in HARDWARE_PROFILES and (desktop in ONLINE_DESKTOPS or (desktop == "none" and hardware == "open"))
+    return hardware in HARDWARE_PROFILES and (
+        desktop in ONLINE_DESKTOPS or (desktop in {"none", "hyprland"} and hardware == "open"))
 
 
 def online_material(desktop, init, hardware=None):

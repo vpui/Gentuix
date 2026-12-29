@@ -174,6 +174,16 @@ def check_distfile(path, source, size, expected):
     return hashes["SHA256"].hexdigest()
 
 
+def source_url(source):
+    """Return the address used by the audited ebuild."""
+    name, _, version = source.cpv.split("/")[1].rpartition("-")
+    archive = "releases/download/v${PV}/source-v${PV}.tar.gz" if source.release_asset_sha256 else source.archive_path
+    path = f"{source.upstream_name}/{archive}"
+    for variable, value in (("${PN^}", name[0].upper() + name[1:]), ("${PN}", name), ("${PV}", version)):
+        path = path.replace(variable, value)
+    return "https://github.com/hyprwm/" + path
+
+
 def audit_overlay(overlay, distfiles, env):
     git = ["git", "--no-replace-objects", "-C", str(overlay.resolve(strict=True))]
     if read_output([*git, "rev-parse", "HEAD"], env) != HYPROVERLAY:

@@ -252,8 +252,8 @@ static gboolean hardware_configuration_valid(struct json_object *configuration)
     return hardware && member_is(configuration, "init", "systemd") &&
            member_is(configuration, "kernel", "gentoo-kernel-bin") &&
            member_is(configuration, "package_mode", "prefer_binary") &&
-           !member_is(configuration, "desktop_profile", "hyprland") &&
-           !(hardware->driver && member_is(configuration, "desktop_profile", "none"));
+           !(hardware->driver && (member_is(configuration, "desktop_profile", "none") ||
+                                  member_is(configuration, "desktop_profile", "hyprland")));
 }
 
 static gboolean uefi_boot(struct json_object *configuration)
@@ -713,8 +713,8 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         "\\A(?:[A-Za-z0-9+_@.-]+(?: [A-Za-z0-9+_@.-]+)*)?\\z", 0, 0, NULL);
     g_autoptr(GChecksum) checksum = g_checksum_new(G_CHECKSUM_SHA256);
     const char *previous = NULL;
-    gboolean vmsvga_mesa = FALSE;
-    gboolean vmsvga_polkit_agent = FALSE;
+    gboolean hyprland_mesa = FALSE;
+    gboolean hyprland_polkit_agent = FALSE;
     gboolean openrc_package = FALSE;
     gboolean cryptsetup = FALSE;
     const char *const entry_fields[] = {"atom", "source", "use", "repository", NULL};
@@ -756,10 +756,10 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
              use_has_flag(use, "X") || use_has_flag(use, "hyprpm")))
             return reject(error, PREPARED_POLICY, "Hyprland USE flags do not match the approved session variant.");
         if (hyprland && g_str_equal(atom, "=media-libs/mesa-26.2.7::gentoo") &&
-            use_has_flag(use, "video_cards_vmware") && use_has_flag(use, "wayland"))
-            vmsvga_mesa = TRUE;
+            use_has_flag(use, hardware ? "video_cards_intel" : "video_cards_vmware") && use_has_flag(use, "wayland"))
+            hyprland_mesa = TRUE;
         if (hyprland && g_str_equal(atom, "=gnome-extra/polkit-gnome-0.105-r2::gentoo"))
-            vmsvga_polkit_agent = TRUE;
+            hyprland_polkit_agent = TRUE;
         if (plasma && g_str_equal(atom, "=kde-plasma/kwin-6.7.6-r1") &&
             (!use_has_flag(use, "systemd") || !use_has_flag(use, "screencast") || !use_has_flag(use, "lock")))
             return reject(error, PREPARED_POLICY, "KWin lacks the planned systemd session, lock or screencast support.");
@@ -820,6 +820,11 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
         if ((plasma || lxqt) && g_str_equal(atom, "=media-video/pipewire-1.6.12") && !use_has_flag(use, "X"))
             return reject(error, PREPARED_POLICY, "This desktop requires PipeWire with X11 support.");
         g_hash_table_remove(accepted, atom);
+        /* The Hyprland closure names the repository of every package. */
+        if (g_str_has_suffix(atom, "::gentoo")) {
+            g_autofree char *plain = g_strndup(atom, strlen(atom) - strlen("::gentoo"));
+            g_hash_table_remove(accepted, plain);
+        }
 
         g_autofree char *row = g_strdup_printf("%s\t%s\t%s\n", atom, source, use);
         g_checksum_update(checksum, (const guchar *)row, strlen(row));
@@ -834,10 +839,10 @@ static gboolean closure_ready(struct json_object *configuration, struct json_obj
                       "An exception does not correspond to a package in the verified closure.");
     if (encrypted_root(configuration) && !cryptsetup)
         return reject(error, PREPARED_POLICY, "The package closure lacks cryptsetup for the encrypted root.");
-    if (hyprland && !vmsvga_mesa)
-        return reject(error, PREPARED_POLICY, "The package closure does not provide Mesa for VMSVGA and Wayland.");
-    if (hyprland && !vmsvga_polkit_agent)
-        return reject(error, PREPARED_POLICY, "The package closure does not provide the GTK authentication agent for VMSVGA.");
+    if (hyprland && !hyprland_mesa)
+        return reject(error, PREPARED_POLICY, "The package closure does not provide Mesa for the planned graphics and Wayland.");
+    if (hyprland && !hyprland_polkit_agent)
+        return reject(error, PREPARED_POLICY, "The package closure does not provide the GTK authentication agent for Hyprland.");
 
     return digest_matches(manifest, g_checksum_get_string(checksum)) ||
            reject(error, PREPARED_ARTIFACTS, "The package table does not match its verified digest.");

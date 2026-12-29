@@ -32,7 +32,8 @@ class MinimalRuntimeTests(unittest.TestCase):
             for name in assemble.WORKER_TOOLS:
                 shutil.copyfile(repository / "tools" / name, tools / name)
             shutil.copyfile(repository / "VERSION", package / "VERSION")
-            shutil.copyfile(repository / "tools/prepare-reference.py", tools / "prepare-reference.py")
+            for name in assemble.PREPARATION_TOOLS:
+                shutil.copyfile(repository / "tools" / name, tools / name)
             keyring = Path("data/bootstrap/gentoo-weekly.gpg")
             for path in assemble.WORKER_DATA + assemble.PREPARATION_DATA:
                 (package / path.parent).mkdir(parents=True, exist_ok=True)
@@ -49,6 +50,11 @@ class MinimalRuntimeTests(unittest.TestCase):
                           f"['reviewed_packages']('xfce', {branch!r})"]
                 result = subprocess.run(review, cwd=staged, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
+            recipe = [sys.executable, "-EsB", "-c",
+                      "import runpy; assert runpy.run_path('prepare-hyprland.py')['add_desktop']; "
+                      "assert runpy.run_path('resolve-hyprland.py')['PUBLISHED_SOURCES']"]
+            result = subprocess.run(recipe, cwd=staged, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
             check = [sys.executable, "-EsB", "-c",
                      "import runpy; runpy.run_path('install-reference.py')['check_desktop_adapter']('hyprland')"]
             result = subprocess.run(check, cwd=staged, capture_output=True, text=True)

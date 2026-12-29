@@ -1,0 +1,43 @@
+name: Hyprland on real graphics
+
+# Builds about 190 packages. Start it by hand, or push a branch under qualify/.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["qualify/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pkg-config libglib2.0-dev libjson-c-dev \
+            qemu-system-x86 ovmf socat imagemagick dosfstools zstd gpgv
+      - name: Prepare, install and boot
+        run: |
+          make build/prepared-gate
+          # The tools refuse code and keys that an ordinary account can change.
+          sudo install -d -m 700 /root/gentuix
+          git archive HEAD | sudo tar -x --no-same-owner --no-same-permissions -C /root/gentuix
+          sudo install -m 755 build/prepared-gate /root/gentuix/tools/
+          df -h; ls -l /dev/kvm
+          base=$(df --output=avail,target / /mnt 2>/dev/null | sort -rn | awk 'NR==1 {print $2}')
+          sudo mkdir -p "${base%/}/gentuix-work"
+          sudo bash /root/gentuix/tests/hyprland-hardware.sh "${base%/}/gentuix-work" "$RUNNER_TEMP/results"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hyprland-hardware
+          path: ${{ runner.temp }}/results
+          retention-days: 30

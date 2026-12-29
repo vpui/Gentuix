@@ -33,6 +33,7 @@ WORKER_TOOLS = (
     "hyprland_session.py", "hyprland-share-picker.py", "render-hyprland.py",
 )
 WORKER_DATA = (Path("data/nvidia-devices.json"),)
+PREPARATION_TOOLS = ("prepare-reference.py", "prepare-hyprland.py", "resolve-hyprland.py")
 PREPARATION_DATA = (
     Path("data/bootstrap/gentoo-weekly.gpg"),
     Path("data/reviewed-packages.json"),
@@ -270,7 +271,8 @@ def stage_reference(root, package, target, workspace_uuid, prepare_console=False
     for name in WORKER_TOOLS:
         shutil.copyfile(package / "tools" / name, tools / name)
     if prepare_console:
-        shutil.copyfile(package / "tools/prepare-reference.py", tools / "prepare-reference.py")
+        for name in PREPARATION_TOOLS:
+            shutil.copyfile(package / "tools" / name, tools / name)
     for path in WORKER_DATA + (PREPARATION_DATA if prepare_console else ()):
         (destination / path.parent).mkdir(parents=True, exist_ok=True)
         shutil.copyfile(package / path, destination / path)

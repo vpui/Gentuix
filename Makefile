@@ -83,7 +83,7 @@ check-reference:
 	cd tests/lxqt && sha256sum --strict -c lxqt.sha256 && bash -n lxqt.sh && bash -n shortcut.sh
 	cd tests/cinnamon && sha256sum --strict -c cinnamon.sha256 && bash -n cinnamon.sh
 	cd tests/mate && sha256sum --strict -c mate.sha256 && bash -n mate.sh
-	bash -n tests/lightdm.sh && bash tests/mate/offline.sh
+	bash -n tests/lightdm.sh && bash tests/mate/offline.sh && bash -n tests/hyprland-hardware.sh
 	python3 tests/reference-worker-test.py
 	python3 tests/reference-hardware-test.py
 	python3 tests/reference-boot-test.py

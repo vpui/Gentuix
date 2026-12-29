@@ -308,8 +308,9 @@ class ReferenceWorkerTests(unittest.TestCase):
                 names |= {material(desktop, "systemd", "nvidia-580"), material(desktop, "systemd", "nvidia-595")}
             self.assertEqual(len(names), 2 if desktop == "none" else 4)
             self.assertNotIn(None, names)
+        self.assertEqual(len({material("hyprland", "systemd"), material("hyprland", "systemd", "open"), None}), 3)
         for desktop, init, hardware in (("none", "systemd", "nvidia-595"), ("none", "openrc", "open"),
-                                        ("hyprland", "systemd", "open"), ("xfce", "systemd", "unknown")):
+                                        ("hyprland", "systemd", "nvidia-595"), ("xfce", "systemd", "unknown")):
             with self.subTest(desktop=desktop, init=init, hardware=hardware):
                 self.assertIsNone(material(desktop, init, hardware))
 
@@ -372,6 +373,53 @@ class ReferenceWorkerTests(unittest.TestCase):
                 read({**desktop, **change})
         with self.assertRaises(worker["Refusal"]):
             read({"desktop_profile": "none", "hardware_profile": "nvidia-595"})
+        hyprland = {"desktop_profile": "hyprland", "desktop_variant": "sddm-uwsm", "hardware_profile": "open"}
+        self.assertEqual(read(hyprland), hyprland)
+
+    def test_hyprland_packages_follow_the_graphics_of_the_computer(self):
+        policy = run_path(str(TOOLS / "prepare-hyprland.py"))["package_policy"]
+        self.assertIn("mesa::gentoo[video_cards_vmware]", policy()[1])
+        use, packages = policy("open")
+        self.assertNotIn("vmware", packages)
+        self.assertIn("mesa::gentoo[video_cards_intel]", packages)
+        self.assertIn("dev-libs/light::gentoo", packages)
+        self.assertIn("gui-apps/waybar pipewire", use)
+        self.assertNotIn("dev-libs/light", policy()[1])
+
+    def test_hyprland_extends_the_prepared_console_system(self):
+        build = run_path(str(TOOLS / "prepare-reference.py"))["build_prepared"]
+        calls = []
+        console, desktop = {"packages": ["console"]}, {"packages": ["desktop"]}
+
+        def add_desktop(_work, base, boot, overlay, distfiles, _prep, *, hardware, report):
+            calls.append((base, boot, overlay, distfiles, hardware))
+            return desktop
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            root = workspace / "root"
+            for path in ("usr/lib/firmware", "usr/bin/cryptsetup", "usr/share/shim/BOOTX64.EFI", "usr/share/shim/mmx64.efi"):
+                (root / path).mkdir(parents=True)
+            work = SimpleNamespace(root=root, log=workspace / "prepare.log", unpack=Mock())
+            sources = SimpleNamespace(stage3="stage3", digests="digests", keyring="key", repo_archive="tree",
+                                      kernel_artifact="kernel")
+            configure, packages, publish = Mock(), Mock(return_value=console), Mock()
+            with patch.dict(build.__globals__, verify_stage=Mock(return_value={}), verify_repository=Mock(),
+                            verify_kernel=Mock(), isolate_mounts=Mock(), Work=lambda _: work,
+                            configure_portage=configure, installed_packages=Mock(),
+                            prepare_boot=Mock(return_value="boot"), prepare_packages=packages,
+                            protected_path=Mock(), run_path=lambda _: {"add_desktop": add_desktop},
+                            snapshot=Mock(return_value={}), publish=publish):
+                build(workspace, sources, {}, Mock(), desktop="hyprland", hardware="open",
+                      hyprland=SimpleNamespace(overlay="overlay", distfiles="cache"))
+        self.assertEqual(calls, [(console, "boot", "overlay", "cache", "open")])
+        self.assertEqual(configure.call_args.args[1], "none")
+        self.assertEqual(packages.call_args.args[3], "none")
+        result, name = publish.call_args.args[1:]
+        self.assertEqual(result["dependency_resolution"], desktop)
+        self.assertEqual((result["desktop_profile"], result["desktop_variant"], result["hardware_profile"]),
+                         ("hyprland", "sddm-uwsm", "open"))
+        self.assertRegex(name, "prepared-hyprland-.*-open-")
 
     def test_hardware_plan_records_every_accepted_licence(self):
         worker = run_path(str(TOOLS / "install-reference.py"))

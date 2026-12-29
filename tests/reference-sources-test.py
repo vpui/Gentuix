@@ -173,6 +173,37 @@ class ReferenceSourcesTests(unittest.TestCase):
         self.assertEqual(events, ["fetch_sources", paths.digests.name, "fetch_stage3", paths.stage3.name,
                                   "fetch_repository", paths.repo_archive.name, "fetch_kernel", paths.kernel_artifact.name])
 
+    def test_hyprland_sources_are_checked_against_the_audited_recipes(self):
+        checksum = hashlib.sha512(b"upstream").hexdigest()
+        audit = {"HYPROVERLAY": "a" * 40, "HYPROVERLAY_EXPORT_SHA256": "", "source_url": lambda _: "https://example.org/a",
+                 "PUBLISHED_SOURCES": [SimpleNamespace(filename="a-1.tar.gz")]}
+        with tempfile.TemporaryDirectory() as directory, patch.object(sources, "protected_path"), \
+             patch.object(sources, "run_path", return_value=audit):
+            cache = Path(directory) / "reference-sources"
+            cache.mkdir()
+            overlay = cache / "hyproverlay-aaaaaaa.tar"
+            manifest = f"DIST a-1.tar.gz 8 BLAKE2B 00 SHA512 {checksum}\n".encode()
+            with tarfile.open(overlay, "w") as archive:
+                entry = tarfile.TarInfo("gui-apps/a/Manifest")
+                entry.size = len(manifest)
+                archive.addfile(entry, io.BytesIO(manifest))
+            audit["HYPROVERLAY_EXPORT_SHA256"] = hashlib.sha256(overlay.read_bytes()).hexdigest()
+
+            def transfer(content):
+                def run(*command, **_):
+                    self.assertIn("--location", command)
+                    Path(command[command.index("--output") + 1]).write_bytes(content)
+                return run
+
+            with patch.object(sources, "run_fetch", side_effect=transfer(b"tampered")), \
+                 self.assertRaisesRegex(sources.Refusal, "SHA512"):
+                sources.acquire_hyprland(Path(directory), Mock())
+            with patch.object(sources, "run_fetch", side_effect=transfer(b"upstream")) as fetch:
+                result = sources.acquire_hyprland(Path(directory), Mock())
+                self.assertEqual(result, (overlay, cache))
+                self.assertEqual(sources.acquire_hyprland(Path(directory), Mock()), result)
+                fetch.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

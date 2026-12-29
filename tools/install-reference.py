@@ -25,7 +25,7 @@ from reference_boot import (
 )
 from reference_hardware import (HARDWARE_PROFILES, graphics_adapters, licenses, nvidia_branch, required_files,
                                 select)
-from reference_profiles import (CONSOLE_PROFILE, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_PROFILE,
+from reference_profiles import (CONSOLE_PROFILE, HYPRLAND_VARIANT, ONLINE_DESKTOPS, OPENRC_CONSOLE_FILES, OPENRC_CONSOLE_PROFILE,
                                 LXQT_OPENBOX_SHA256, LXQT_OPENBOX_TEMPLATE, MATE_PANEL, online_material,
                                 POLKIT_ADMIN_RULE, POLKIT_ADMIN_RULE_PATH,
                                 hardware_supported, session_variant)
@@ -43,7 +43,6 @@ from reference_wizard import (
 
 VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text(encoding="ascii").strip()
 CONSOLE_MATERIAL = online_material("none", "systemd")
-HYPRLAND_VARIANT = "sddm-uwsm-vmsvga"
 
 
 def pairs(fields):
@@ -257,8 +256,8 @@ def check_desktop_adapter(desktop):
     if desktop != "hyprland":
         return
     try:
-        from hyprland_session import configure_hyprland_session, read_vmsvga_picker, render_compositor
-        read_vmsvga_picker()
+        from hyprland_session import configure_hyprland_session, read_picker, render_compositor
+        read_picker()
         rendered = render_compositor((), "us", "", "", False, "0")
     except (ImportError, OSError, ValueError) as error:
         raise Refusal(f"The Hyprland session adapter is incomplete or invalid: {error}") from error
@@ -658,8 +657,8 @@ def configure(root, configuration, volumes, password):
     if desktop == "lxqt":
         configure_lxqt_session(root, layouts, hardware)
     name = configuration["account"]
-    # The proprietary driver restricts its device nodes to the video group.
-    groups = "wheel,video" if hardware and HARDWARE_PROFILES[hardware].driver else "wheel"
+    # The proprietary driver restricts its device nodes to the video group. In Hyprland the group controls the backlight.
+    groups = "wheel,video" if hardware and (HARDWARE_PROFILES[hardware].driver or desktop == "hyprland") else "wheel"
     run("chroot", str(root), "useradd", "-m", "-G", groups, "-s", "/bin/bash", "--", name)
     # PAM may print password suggestions and policy messages. Keep the
     # authentication tools' output out of the installation transcript.
@@ -678,7 +677,7 @@ def configure(root, configuration, volumes, password):
         options = "grp:alt_shift_toggle" if "," in layouts else ""
         configure_hyprland_session(root, name, xkb_layouts=layouts, xkb_options=options,
                                   language="pl" if polish else "en",
-                                  vmsvga_software=configuration["desktop_variant"] == HYPRLAND_VARIANT)
+                                  vmsvga_software=hardware is None)
     elif desktop == "plasma":
         configure_plasma_session(root, layouts, hardware)
     elif desktop == "gnome":

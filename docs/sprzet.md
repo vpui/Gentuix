@@ -51,9 +51,24 @@ Wymagania:
 - osobny dysk z systemem plików ext4, co najmniej 40 GiB, na materiały robocze,
 - połączenie z internetem.
 
-1. W LiveGUI rozpakuj zweryfikowany pakiet w katalogu administratora, na przykład `/opt`. Zamontuj roboczy ext4 jako `/mnt/gi-work`. Katalog musi należeć do roota i być chroniony przed zapisem innych użytkowników.
-2. Ustal stabilną nazwę dysku docelowego poleceniem `ls -l /dev/disk/by-id`. Porównaj model i pojemność z wynikiem `lsblk -o NAME,SIZE,MODEL,SERIAL,MOUNTPOINTS`.
-3. W konsoli administratora uruchom wykonawcę. Opcja `--physical-machine` jest świadomą zgodą na pracę poza maszyną referencyjną.
+1. W LiveGUI połącz się z internetem, rozpakuj zweryfikowany pakiet i otwórz terminal w jego katalogu.
+2. Jako zwykły użytkownik, bez `sudo`, uruchom:
+
+```sh
+./gentoo-installer --live-install
+```
+
+3. Wybierz z listy dysk docelowy, a potem dysk roboczy. Program pokazuje model, pojemność i zawartość każdego dysku. Niedostępne są nośnik live, zamontowane dyski i pendrive'y. Dysk roboczy zostanie sformatowany dopiero po wpisaniu podanego zdania. Dysk z etykietą `GENTUIX_WORK` jest używany ponownie bez formatowania.
+4. Otworzy się kreator. Wybierz sterowniki, pulpit, konto i ten sam dysk docelowy, a następnie **Przygotuj instalację**. Przygotowanie Hyprlanda obejmuje kompilację i może trwać kilka godzin.
+5. Przed zatwierdzeniem porównaj identyfikator dysku w planie. Po zakończeniu wyłącz komputer i odłącz nośnik live oraz dysk roboczy.
+
+### Dysk z Windows
+
+Jeżeli dysk docelowy zawiera Windows, program wymaga osobnej zgody na jego usunięcie. Instalator nie potrafi zachować Windows na tym samym dysku. Aby wypróbować Gentoo bez utraty Windows, użyj zewnętrznego dysku SSD na USB jako celu i osobnego dysku roboczego. Zewnętrzny dysk uruchomisz z menu rozruchu komputera. Taki rozruch z USB nie był jeszcze sprawdzony na fizycznym sprzęcie.
+
+### Ręczne uruchomienie wykonawcy
+
+Zamontuj roboczy ext4 jako `/mnt/gi-work`. Katalog i pakiet muszą należeć do roota i być chronione przed zapisem innych użytkowników. W konsoli administratora uruchom poniższe polecenie, a kreator jako użytkownik LiveGUI przez `./gentoo-installer --wizard`. Dysk z Windows wymaga dodatkowo opcji `--erase-windows`.
 
 ```sh
 python3 -EsB tools/install-reference.py serve --prepare-console --physical-machine \
@@ -62,14 +77,11 @@ python3 -EsB tools/install-reference.py serve --prepare-console --physical-machi
   --wizard-uid UID_UZYTKOWNIKA_LIVE
 ```
 
-4. Jako użytkownik LiveGUI uruchom `./gentoo-installer --wizard`. Wybierz sterowniki, pulpit, konto i ten sam dysk, a następnie **Przygotuj instalację**.
-5. Przed zatwierdzeniem porównaj identyfikator dysku w planie. Po zakończeniu wyłącz komputer i odłącz nośnik live oraz dysk roboczy.
-
 Wykonawca chroni cały nośnik USB, z którego działa system live, oraz wszystkie zamontowane dyski. W trybie UEFI instaluje GRUB w ścieżce zapasowej `EFI/BOOT/BOOTX64.EFI` i nie zmienia wpisów rozruchowych w firmware. Jeżeli komputer uruchamia inny dysk, wybierz nowy dysk w menu rozruchu.
 
 ## Ograniczenia
 
-- Hyprland i konsola OpenRC nie mają jeszcze profilu sprzętowego. Wariant bez pulpitu obsługuje sieć przewodową przez DHCP.
+- Hyprland na prawdziwym sprzęcie używa otwartych sterowników Intel i AMD. Nie obsługuje własnościowego sterownika NVIDIA. Konsola OpenRC nie ma profilu sprzętowego. Wariant bez pulpitu obsługuje sieć przewodową przez DHCP.
 - Własnościowy sterownik NVIDIA wymaga pulpitu. Moduł jądra jest budowany podczas przygotowania systemu.
 - Sektory logiczne 4096 B i zachowanie istniejących partycji nadal wymagają osobnych prac. [Kryteria 1.0](stabilne-wydanie.md)
 

@@ -244,12 +244,30 @@ def layout_hash(fd, directory, size):
 
 def stable_device(by_id):
     if by_id.parent != Path("/dev/disk/by-id") or not by_id.is_symlink() or not re.fullmatch(
-        r"(ata|scsi|wwn|nvme|virtio)-[A-Za-z0-9_.:+-]+", by_id.name
+        r"(ata|scsi|wwn|nvme|virtio|usb)-[A-Za-z0-9_.:+-]+", by_id.name
     ):
         raise Refusal("Select an explicit whole disk through /dev/disk/by-id.")
     if re.search(r"-part\d+$", by_id.name):
         raise Refusal("Select a whole disk.")
     return by_id.resolve(strict=True)
+
+
+# Microsoft reserved and Windows recovery partitions.
+WINDOWS_PARTITIONS = {"e3c9e316-0b5c-4db8-817d-f92df00215ae", "de94bba4-06d1-4d40-a16a-bfd50179d6ac"}
+
+
+def windows_partitions(volumes):
+    """Return the lsblk entries that belong to Windows or hold its file systems."""
+    return [volume for volume in volumes if (volume["fstype"] or "").lower() in {"ntfs", "bitlocker", "refs"}
+            or (volume["parttype"] or "").lower() in WINDOWS_PARTITIONS]
+
+
+def check_windows(by_id):
+    volumes = json.loads(run("lsblk", "--json", "--list", "--output", "PATH,FSTYPE,PARTTYPE", "--",
+                             str(stable_device(by_id)), capture=True).stdout)["blockdevices"]
+    if windows_partitions(volumes):
+        raise Refusal("The target contains Windows or its data. Approval would erase it permanently. "
+                      "To replace Windows, repeat the command with --erase-windows.")
 
 
 def udev_properties(directory):

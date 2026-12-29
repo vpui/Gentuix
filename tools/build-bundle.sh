@@ -38,7 +38,7 @@ case "$kind" in
             tools/prepare-hyprland.py tools/render-hyprland.py tools/resolve-hyprland.py \
             tools/hyprland-live-probe.sh tools/livegui-smoke.sh tools/make-test-disc.py \
             tools/release-signature.sh build/minimal-kexec-probe tools/minimal-boot-probe.sh tools/minimal-boot-compact.sh \
-            tools/minimal-inspect.sh tools/minimal-reference.py "$base/tools/"
+            tools/minimal-inspect.sh tools/minimal-reference.py tools/live-install.py "$base/tools/"
         install -m 644 tools/reference_storage.py tools/reference_wizard.py tools/reference_sources.py tools/reference_profiles.py tools/reference_hardware.py tools/reference_boot.py tools/hyprland_session.py \
             tools/hyprland-share-picker.py tools/hyprland-audio-probe.py tools/hyprland-portal-probe.c "$base/tools/"
         if [ "$kind" = binary-minimal ]; then

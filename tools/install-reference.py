@@ -33,7 +33,7 @@ from reference_sources import (
     OPENRC_STAGE, SYSTEMD_STAGE, open_regular, repository_pin, verify_stage as check_stage, workspace_sources,
 )
 from reference_storage import (
-    GIB, MIB, SAFE_ENV, Refusal, assert_same, authorize_physical_machine, check_fixture, identity, lock,
+    GIB, MIB, SAFE_ENV, Refusal, assert_same, authorize_physical_machine, check_fixture, check_windows, identity, lock,
     mounts, open_partition, physical_machine, read, reference_vm, run, sys_block, workspace_mount,
 )
 from reference_wizard import (
@@ -1003,6 +1003,8 @@ def main():
                         help="prepare the selected online reference profile on demand")
     parser.add_argument("--physical-machine", action="store_true",
                         help="experimental: allow another x86-64 UEFI computer. Approval erases the whole target disk")
+    parser.add_argument("--erase-windows", action="store_true",
+                        help="allow a target disk that contains Windows")
     parser.add_argument("--target", type=Path, required=True)
     parser.add_argument("--plan-name", default="install-plan.json")
     parser.add_argument("--hostname", default="gentoo")
@@ -1033,6 +1035,8 @@ def main():
         if not os.access(gate_executable, os.X_OK) or os.statvfs(gate_executable).f_flag & os.ST_NOEXEC:
             raise Refusal("Deploy the executor package on a filesystem that permits program execution.")
         protected_path(workspace)
+        if not args.erase_windows:
+            check_windows(args.target)
         authorized_disk = initial_target(args, workspace)
         check_floor(authorized_disk)
         serve(args.wizard_uid, lambda connection: wizard_session(connection, args, workspace, authorized_disk))

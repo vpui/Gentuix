@@ -13,13 +13,14 @@ case "$#" in
         mode=$1 ;;
     1)
         case "$1" in
-            --probe|--wizard|--fb|--x11|--minimal-gui|--minimal-gui-check|--minimal-gui-optical) mode=$1 ;;
+            --probe|--wizard|--fb|--x11|--minimal-gui|--minimal-gui-check|--minimal-gui-optical|--live-install) mode=$1 ;;
             --version)
                 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
                 printf 'Gentoo Installer %s\n' "$(cat -- "$base/VERSION")"
                 exit 0 ;;
             --help)
                 printf '%s\n' 'Użycie: gentoo-installer [--version | --probe | --wizard | --fb | --x11 | --minimal-gui | --minimal-gui-check | --minimal-gui-optical]' \
+                    '       gentoo-installer --live-install   (instalacja na komputerze z Gentoo LiveGUI)' \
                     '       gentoo-installer [--minimal-install | --minimal-reference] /dev/disk/by-id/DYSK UUID_WOLUMINU_LUB_AUTO'
                 exit 0 ;;
             *) fail 'Nieznana opcja. Użyj --help.' ;;
@@ -82,6 +83,11 @@ case "$mode" in
         [ "$(id -u)" -eq 0 ] && [ -t 0 ] ||
             fail 'Ta próba wymaga konsoli administratora w dedykowanej VM.'
         exec "$base/tools/minimal-boot-probe.sh" --prompt-boot ;;
+    --live-install)
+        [ "$(id -u)" -ne 0 ] || fail 'Uruchom jako użytkownik sesji LiveGUI, bez sudo. Program sam poprosi o uprawnienia.'
+        [ -n "${DISPLAY:-}" ] && [ -t 0 ] || fail 'Otwórz terminal w sesji graficznej LiveGUI.'
+        sudo python3 -EsB "$base/tools/live-install.py" --uid "$(id -u)" || exit 1
+        exec "$0" --wizard ;;
     --wizard)
         [ "$(id -u)" -ne 0 ] || fail 'Uruchom kreator jako użytkownik sesji LiveGUI, bez sudo.'
         [ -n "${DISPLAY:-}" ] || fail 'Brak DISPLAY. Otwórz terminal w sesji X11 lub XWayland.'

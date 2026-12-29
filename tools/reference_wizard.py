@@ -84,7 +84,7 @@ def verify_selection(selection, disk):
     # Kernel name is never sufficient. Match the root-approved serial/WWN alias
     # seen by the wizard, plus the size and device number obtained by the worker.
     prefix, identifier = disk["stable_id"].split(":", 1)
-    candidate = re.compile(r"(?:ata|scsi|wwn|nvme|virtio)-" + re.escape(identifier))
+    candidate = re.compile(r"(?:ata|scsi|wwn|nvme|virtio|usb)-" + re.escape(identifier))
     observed = [alias for alias in selection["by_id"]
                 if isinstance(alias, str) and candidate.fullmatch(alias)]
     if (selection["device_number"] != disk["device_number"] or

@@ -92,6 +92,7 @@ check-reference:
 	python3 tests/check-pins-test.py
 	python3 tests/hyprland-session-test.py
 	python3 tests/live-install-test.py
+	python3 tests/build-image-test.py
 	python3 tests/minimal-runtime-test.py
 
 check-locales:

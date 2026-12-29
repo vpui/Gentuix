@@ -2,6 +2,8 @@
 
 Instrukcja prowadzi przez instalację na **zewnętrznym dysku USB**. Windows na dysku wewnętrznym zostaje nietknięty. Instalator nie potrafi zachować Windows, jeżeli jako cel wybierzesz ten sam dysk.
 
+Jeżeli masz tylko jeden pendrive, zacznij od [gotowego systemu na pendrivie](obraz-na-pendrive.md). Nie wymaga on dodatkowych dysków.
+
 **Stan:** instalację Gentoo z Xfce na dysku USB i rozruch z samego tego dysku sprawdzono w QEMU 29 grudnia 2026. Na fizycznym laptopie nie wykonano jeszcze żadnej próby.
 
 ## Co przygotować

@@ -39,6 +39,10 @@ Każdy pulpit w profilu sprzętowym zawiera NetworkManager z obsługą Wi-Fi prz
 
 Aby sprawdzić komputer bez zmian na dysku, uruchom LiveGUI i z katalogu pakietu wykonaj `./gentoo-installer --probe`. Sekcja **Dobór sterowników** pokaże wykryte karty i wynik obu wyborów.
 
+## Próba bez instalacji
+
+Gotowe Gentoo na pendrivie pozwala sprawdzić grafikę, Wi-Fi, dźwięk i klawisze bez zmian na dyskach komputera. Obraz budujesz w maszynie wirtualnej. [Instrukcja](obraz-na-pendrive.md)
+
 ## Instalacja
 
 **Zatwierdzenie planu usuwa całą zawartość wybranego dysku.** Przed próbą wykonaj kopię danych i odłącz dyski, które mają pozostać nienaruszone.

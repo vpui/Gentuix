@@ -1,0 +1,65 @@
+# Gentoo z Hyprlandem na pendrivie
+
+Instrukcja prowadzi do pendrive'a, z którego uruchomisz gotowe Gentoo na komputerze z grafiką Intel albo AMD. System powstaje w VirtualBoxie na pustym dysku wirtualnym, a potem kopiujesz ten dysk na pendrive. Dysk wewnętrzny komputera pozostaje nietknięty, więc to najprostszy sposób na sprawdzenie sprzętu przed instalacją.
+
+**Stan:** budowę obrazu z Xfce i rozruch z emulowanego pendrive'a sprawdzono w QEMU 29 grudnia 2026. Na fizycznym komputerze nie wykonano jeszcze żadnej próby.
+
+## Co przygotować
+
+| Rzecz | Wymaganie |
+| --- | --- |
+| Pendrive | co najmniej 32 GB, najlepiej USB 3. **Cała jego zawartość zostanie usunięta** |
+| Miejsce na dysku | około 80 GB na czas budowy |
+| Pamięć | co najmniej 4 GB dla maszyny wirtualnej |
+| Czas | Hyprland kilka godzin, Xfce zwykle poniżej godziny |
+
+## Budowa
+
+1. W VirtualBoxie utwórz maszynę Gentoo 64-bit z włączonym UEFI i wyłączonym Secure Boot. Dodaj dwa nowe dyski: docelowy 24 GiB i roboczy 48 GiB.
+2. Uruchom ją z oficjalnego Gentoo Minimal albo LiveGUI. Rozpakuj pakiet Gentuix do katalogu `/root/gentuix`, który należy do roota.
+3. Sprawdź nazwy dysków poleceniem `ls -l /dev/disk/by-id`. Sformatuj i zamontuj dysk roboczy:
+
+```sh
+mkfs.ext4 -L GENTUIX_WORK /dev/disk/by-id/DYSK_ROBOCZY
+mkdir -p /mnt/gi-work
+mount -o rw,nosuid,nodev /dev/disk/by-id/DYSK_ROBOCZY /mnt/gi-work
+chmod 700 /mnt/gi-work
+```
+
+4. Zbuduj system. Program zapyta o hasło konta, a dalej pracuje sam:
+
+```sh
+cd /root/gentuix
+python3 -EsB tools/build-image.py --workspace /mnt/gi-work \
+  --target /dev/disk/by-id/DYSK_DOCELOWY --account gentoo
+```
+
+Program działa tylko w maszynie wirtualnej i przyjmuje wyłącznie pusty dysk docelowy. Opcja `--desktop` wybiera inny pulpit, na przykład `--desktop xfce`. Po przerwaniu już przygotowany system zostaje na dysku roboczym i nie jest budowany ponownie.
+
+5. Wyłącz maszynę poleceniem `poweroff`.
+
+## Nagranie
+
+1. W Windows zamień dysk docelowy na plik obrazu. Podaj własne ścieżki:
+
+```bat
+"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" clonemedium disk docelowy.vdi gentuix.img --format RAW
+```
+
+2. W programie Rufus wybierz pendrive i plik `gentuix.img`, a potem kliknij **Start**. Sprawdź nazwę i pojemność pendrive'a, zanim się zgodzisz: ten krok bezpowrotnie usuwa jego zawartość.
+3. Windows może później zaproponować sformatowanie pendrive'a. Odmów.
+
+## Uruchomienie
+
+1. Zapisz klucz odzyskiwania BitLocker z `account.microsoft.com/devices/recoverykey`. Zmiana Secure Boot może sprawić, że Windows o niego zapyta.
+2. Wyłącz Secure Boot w ustawieniach UEFI i wybierz pendrive w menu rozruchu.
+3. Zaloguj się na konto podane przy budowie. Listę rzeczy do sprawdzenia zawiera [instrukcja dla laptopa](instalacja-na-laptopie.md#co-sprawdzić-po-zalogowaniu).
+
+Po próbie wyłącz komputer, wyjmij pendrive i włącz ponownie Secure Boot.
+
+## Ograniczenia
+
+- Obraz ma sterowniki otwarte. Karty NVIDIA z własnościowym sterownikiem nie są obsługiwane.
+- System zajmuje 24 GiB, a reszta pendrive'a pozostaje niewykorzystana.
+- Pendrive jest wolniejszy od dysku SSD, więc pierwsze uruchomienie programów trwa dłużej.
+- Obraz zawiera skrót hasła konta i identyfikatory systemu. Nie udostępniaj go innym osobom.

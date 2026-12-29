@@ -92,7 +92,8 @@ case "$mode" in
         [ "$(id -u)" -ne 0 ] || fail 'Uruchom kreator jako użytkownik sesji LiveGUI, bez sudo.'
         [ -n "${DISPLAY:-}" ] || fail 'Brak DISPLAY. Otwórz terminal w sesji X11 lub XWayland.'
         [ -x "$bin/installer-wizard" ] || fail 'Brak pliku installer-wizard. Sprawdź zawartość pakietu.'
-        GENTOO_INSTALLER_DATA="$base/data" GDK_BACKEND=x11 exec "$bin/installer-wizard" ;;
+        # The sandbox has no access to dconf. Memory settings avoid a stream of harmless errors in the terminal.
+        GENTOO_INSTALLER_DATA="$base/data" GDK_BACKEND=x11 GSETTINGS_BACKEND=memory exec "$bin/installer-wizard" ;;
     --x11)
         [ "$(id -u)" -ne 0 ] || fail 'Uruchom program jako użytkownik sesji LiveGUI, bez sudo.'
         [ -n "${DISPLAY:-}" ] || fail 'Brak DISPLAY. Otwórz terminal w sesji X11 lub XWayland.'

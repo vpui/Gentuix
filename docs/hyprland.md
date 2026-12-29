@@ -1,6 +1,6 @@
 # Hyprland jako priorytetowy profil docelowy
 
-> Od `0.3.2-dev.36` instalator używa stage3 `20261220T170102Z` i drzewa Gentoo `f5a036f`. Na tych przypięciach `dev.40` przygotował i zainstalował Hyprland 29 grudnia 2026. [Wynik](hyprland-vm.md#powtórzenie-na-grudniowym-drzewie). Szczegółowe wyniki niżej dotyczą wcześniejszych przypięć.
+> Od `0.3.2-dev.36` instalator używa stage3 `20261220T170102Z` i drzewa Gentoo `f5a036f`. Na tych przypięciach `dev.40` przygotował i zainstalował Hyprland 29 grudnia 2026. [Wynik](hyprland-vm.md#powtórzenie-na-grudniowym-drzewie). Od `dev.41` kreator sam przygotowuje Hyprland online i ma dla niego profil grafiki Intel i AMD. [Wynik próby](sprzet.md#hyprland-z-profilem-intel-i-amd) Szczegółowe wyniki niżej dotyczą wcześniejszych przypięć.
 
 **Status · rozruch i logowanie potwierdzone dla wariantu VirtualBox.** Lokalny `0.3.2-dev.3` zainstalował Hyprland 0.57.2 z oficjalnego Minimal, a po odłączeniu ISO zalogował użytkownika przez SDDM i UWSM przy pierwszym rozruchu i po restarcie. Próba używała przygotowanego zestawu pakietów, systemd, UEFI, ext4 i VMSVGA bez 3D. Poniżej znajduje się konfiguracja referencyjna oraz opcje, które nadal wymagają osobnej kwalifikacji. [Próba kreatora](kreator-instalacja.md#stan-kwalifikacji) · [Testy sesji i informacje o VM](hyprland-vm.md)
 

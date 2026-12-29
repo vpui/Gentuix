@@ -109,6 +109,16 @@ System docelowy w próbie `dev.33` pochodził z Ubuntu i używał konfiguracji d
 
 Przygotowanie działało w kontenerze. Pominięto tam kontrolę maszyny wirtualnej i nośnika live oraz dodano certyfikat serwera proxy. Skrypt próby wywołał funkcje wykonawcy bezpośrednio, bez kreatora i bez ponownej kontroli stage3. Obraz, przyspieszenie 3D, zawieszanie i dźwięk na fizycznej karcie NVIDIA pozostają do sprawdzenia.
 
+### Hyprland z profilem Intel i AMD
+
+29 grudnia 2026 kod `dev.41` przygotował Hyprland 0.57.2 z profilem `open` na maszynie GitHub Actions. Użyto tej samej ścieżki online co w kreatorze, prawdziwej bramki C i wykonawcy. Przygotowanie, instalacja na dysku i rozruch zajęły około 45 minut na czterech procesorach.
+
+- System uruchomił się w QEMU z emulowanego dysku NVMe przez UEFI. [Sonda sesji](../tools/hyprland-live-probe.sh) zaliczyła 13 kontroli, a żadna usługa systemu ani użytkownika nie zgłosiła błędu.
+- Sesja pokazała pasek, tapetę i terminal. Hyprland przyjął sześć klawiszy głośności, mikrofonu i jasności.
+- QEMU nie ma grafiki Intel, dlatego tylko w tej próbie włączono renderowanie programowe. Pominięto kontrolę nośnika live i sprzętowej tożsamości dysku. Przyspieszenie 3D, klawisze, bateria, Wi-Fi, Bluetooth i wybudzanie wymagają próby na laptopie.
+
+Próbę powtarza [workflow](../.github/workflows/hyprland-hardware.yml) uruchamiany ręcznie albo przez gałąź `qualify/`.
+
 ### Profil Intel i gałąź NVIDIA 580
 
 27 grudnia 2026 kod `dev.35` przygotował w tym samym kontenerze jeszcze dwa pełne systemy Gentoo z Xfce.

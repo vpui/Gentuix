@@ -64,7 +64,7 @@ Wymagania:
 
 ### Dysk z Windows
 
-Jeżeli dysk docelowy zawiera Windows, program wymaga osobnej zgody na jego usunięcie. Instalator nie potrafi zachować Windows na tym samym dysku. Aby wypróbować Gentoo bez utraty Windows, użyj zewnętrznego dysku SSD na USB jako celu i osobnego dysku roboczego. Zewnętrzny dysk uruchomisz z menu rozruchu komputera. Taki rozruch z USB nie był jeszcze sprawdzony na fizycznym sprzęcie.
+Jeżeli dysk docelowy zawiera Windows, program wymaga osobnej zgody na jego usunięcie. Instalator nie potrafi zachować Windows na tym samym dysku. Aby wypróbować Gentoo bez utraty Windows, użyj zewnętrznego dysku SSD na USB jako celu i osobnego dysku roboczego. Zewnętrzny dysk uruchomisz z menu rozruchu komputera. Taką instalację i rozruch sprawdzono w QEMU, ale nie na fizycznym sprzęcie. [Instrukcja krok po kroku](instalacja-na-laptopie.md)
 
 ### Ręczne uruchomienie wykonawcy
 

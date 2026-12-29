@@ -38,4 +38,10 @@ convert "$work/screen.ppm" "$output/screen.png" || true
 printf 'system_powerdown\n' | socat - "UNIX-CONNECT:$work/monitor" >/dev/null || true
 wait $emulator || true
 sed -n '/REPORT-START/,/REPORT-END/p' "$output/serial.log" | tee "$output/report.txt"
-grep -q '^0 probe failures' "$output/report.txt"
+tr -d '\r' < "$output/report.txt" > "$output/summary.tmp"
+grep -E '^(PASS|FAIL|[0-9]+ probe|hardware keys|layers|windows|failed units|system)' "$output/summary.tmp" > "$output/summary.txt"
+rm "$output/summary.tmp"
+grep -q '^0 probe failures' "$output/summary.txt"
+grep -q '^failed units: 0$' "$output/summary.txt"
+grep -q '^layers:.*waybar' "$output/summary.txt"
+grep -q '^windows:.*foot' "$output/summary.txt"

@@ -34,6 +34,12 @@ jobs:
           base=$(df --output=avail,target / /mnt 2>/dev/null | sort -rn | awk 'NR==1 {print $2}')
           sudo mkdir -p "${base%/}/gentuix-work"
           sudo bash /root/gentuix/tests/hyprland-hardware.sh "${base%/}/gentuix-work" "$RUNNER_TEMP/results"
+      - name: Show the report
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/results/summary.txt" ] || exit 0
+          cat "$RUNNER_TEMP/results/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Hyprland report::$(sed ':a;N;$!ba;s/\n/%0A/g' "$RUNNER_TEMP/results/summary.txt")"
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

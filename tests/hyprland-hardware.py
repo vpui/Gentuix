@@ -32,7 +32,10 @@ echo REPORT-START
 uname -r
 session --collect /usr/bin/foot
 session --wait --collect --pipe /bin/sh /usr/local/bin/hyprland-live-probe
-session --wait --collect --pipe /usr/bin/hyprctl binds | grep -c XF86
+echo "hardware keys: $(session --wait --collect --pipe /usr/bin/hyprctl binds | grep -c XF86)"
+echo "layers: $(session --wait --collect --pipe /usr/bin/hyprctl layers | grep -o 'namespace: [a-z]*' | sort -u | tr '\\n' ' ')"
+echo "windows: $(session --wait --collect --pipe /usr/bin/hyprctl clients | grep -o 'initialClass: .*' | tr '\\n' ' ')"
+echo "failed units: $({{ systemctl --failed --no-legend; systemctl --user --machine={ACCOUNT}@.host --failed --no-legend; }} | wc -l)"
 echo "system: $(systemctl is-system-running)"
 systemctl --failed --no-legend
 systemctl --user --machine={ACCOUNT}@.host --failed --no-legend
